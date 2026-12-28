@@ -1483,7 +1483,7 @@ const W = 60, H = 36, MAXD = 10;
 const DIRS = [[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]];
 const DIR8 = [[0,-1],[1,-1],[1,0],[1,1],[0,1],[-1,1],[-1,0],[-1,-1]];
 const WH = 2.4, EYE = 1.1, PR = 0.25;
-const store = { get(k,d){ try{ const v=localStorage.getItem(k); return v===null?d:v; }catch(e){ return d; } }, set(k,v){ try{ localStorage.setItem(k,v); }catch(e){} }, del(k){ try{ localStorage.removeItem(k); }catch(e){} } };
+const store = { get(k,d){ try{ const v=localStorage.getItem("return01:"+k); return v===null?d:v; }catch(e){ return d; } }, set(k,v){ try{ localStorage.setItem("return01:"+k,v); }catch(e){} }, del(k){ try{ localStorage.removeItem("return01:"+k); }catch(e){} } };
 const isTouch = window.matchMedia('(pointer:coarse)').matches;
 
 /* ================= RNG ================= */
@@ -2349,6 +2349,7 @@ function startRun(){
   if(META.nikitaWith){ S.nikita = true; S.nikitaDepth = 0; META.nikitaWith = false; }
   else S.nikitaDepth = rnd() < .55 ? rint(1, 9) : 0;
   META.stats.runs++;
+  nightNewRoad();
   // the keeper's blessing: a gift for the road, given in the last talk at the hearth
   if(META.keeperGift && USE_BY_K[META.keeperGift]){ const n = META.keeperGiftN || 1; S.P.inv[META.keeperGift] += n;
     S.giftLog = `Смотритель положил в сумку: ${lc(USE_BY_K[META.keeperGift].name)}${n > 1 ? ` ×${n}` : ''}.`; META.keeperGift = null; META.keeperGiftN = 1; }
@@ -2397,7 +2398,7 @@ function enterHub(quiet){   // quiet: only a backdrop for the title screen
 function bankAsh(won){
   // NG+ pays ×(1 + 0.25 × cycle); gold left over turns into ash (25 gold = 1), only the gold gathered since the last banking
   const c=S.cycle, seg=S.seg, k=S.kills-seg.kills, ch=S.champs-seg.champs, mult=1+.25*c, gold=Math.max(0, S.P.gold-(seg.gold||0));
-  const parts=[[`глубина ${S.depth}`, Math.round(5*S.depth*mult)], [`враги (${k})`, Math.floor(k/3)], [`хозяева этажей (${ch})`, Math.round(12*ch*mult)]];
+  const parts=[['глубина '+nightDepth(), Math.round(5*nightDepth()*mult)], [`враги (${k})`, Math.floor(k/3)], [`хозяева этажей (${ch})`, Math.round(12*ch*mult)]];
   if(S.bossKilled && !seg.boss) parts.push(['Хранитель глубин', Math.round(40*mult)]);
   if(won) parts.push(['победа', Math.round(50*mult)]);
   parts.push([`золото (${gold})`, Math.floor(gold/(setOn('gold') ? 15 : 25))]);   // «Скряга»: 15 to 1
@@ -2537,7 +2538,7 @@ function makeWeapon(tier){ const t=clamp(tier ?? Math.floor(S.depth/1.6)+ri(-1,1
 function makeArmor(tier){ const t=clamp(tier ?? Math.floor(S.depth/2)+ri(-1,1),0,ARMORS.length-1); const b=t+1+(chance(.3)?1:0)+3*S.cycle; return {kind:'armor',name:ARMORS[t]+(S.cycle?` ${ROMAN(S.cycle+1)}`:''),b,tier:t}; }
 
 function nextLevel(){
-  saveRun();   // the hero as they step onto the stairs: «Продолжить» starts the next floor from here
+  nightLeave();
   S.depth++;
   S.rekindled = false;   // «Второе пламя» works once a floor (the other saves from death — once a run)
   // the altar's curse lies on the two floors after the deal
@@ -2743,6 +2744,8 @@ function nextLevel(){
     S.comp.maxhp += 3; S.comp.atk += .5; S.comp.hp = Math.min(S.comp.maxhp, S.comp.hp + Math.round(S.comp.maxhp*.3)); log(`${S.comp.name} спускается следом.`); }
   gearFloorStart();
   saveBest();
+  nightBind();
+  nightCheckpoint();
   dangerDirty = true;
   S.P.tile = -1; S.P.hazIn = null;
   computeFOV(); bfsFrom(T(S.P.x),T(S.P.z),dist);
@@ -2867,6 +2870,7 @@ function spawnGold(x,z,amt){ items.push({kind:'gold', name:'Золото', amt, 
 function dropUse(k, x, z){ items.push({kind:'use', k, name:useName(k), x:x+(rnd()-.5)*.4, z:z+(rnd()-.5)*.4, seen:true}); }
 function killMonster(m, msg){
   if(!monsters.includes(m)) return;
+  if(m.boundToExit) log('Печать погасла. Путь вниз открыт.', 'gold');
   // your own raised skeleton (a trap, a champion's blast): it just falls apart — no kill, no experience for it
   if(m.ally){ monsters = monsters.filter(x => x!==m); FX.puff(m.x, m.z); log('Поднятый скелет рассыпается.'); return; }
   S.kills++; if(m.mini) S.champs++; if(m.boss) S.bossKilled=true; log(msg, m.boss ? 'gold' : 'good'); SFX.p.kill(); monVoice(m,'die'); gainXp(m.xp);
@@ -3056,6 +3060,7 @@ let mouseHeld = false;
 /* ================= Update ================= */
 function update(dt){
   S.time += dt;
+  if(nightEnabled()){nightAnimateWinch();}
   const P = S.P;
   // --- player movement
   let fwd = 0, str = 0;
@@ -3135,7 +3140,7 @@ function update(dt){
   }
   P.hazIn = hin;
   // --- pickups
-  for(const it of items.slice()){ if(hyp(it.x-P.x, it.z-P.z) < .55) pickup(it); else it.told = false; }
+  for(const it of items.slice()){ if(hyp(it.x-P.x, it.z-P.z) < .55 && !(nightEnabled() && it.kind==='amulet')) pickup(it); else it.told = false; }
   if(S.over) return;
   // --- mimic ambush
   for(const c of chests.slice()) if(c.mimic && hyp(c.x-P.x,c.z-P.z) < 1.1) revealMimic(c);
@@ -3968,10 +3973,11 @@ function revealMimic(c){
 const keyFree = () => mu('keys') > 0 && !S.keyFreeUsed;   // «Ключник»: the first vault of a run needs no key
 function interactTarget(){
   const P=S.P;
+  const roadTarget=nightTarget(); if(roadTarget)return roadTarget;
   if(S.rooster && hyp(S.rooster.x-P.x, S.rooster.z-P.z) < 1.3) return S.rooster.hub ? {kind:'pet', text:'<kbd>E</kbd> поговорить с Никитой', label:'Никита'} : {kind:'rooster', text:'<kbd>E</kbd> поговорить с петухом', label:'Петух'};
   if(S.hub){ for(const sp of S.hubSpots) if(hyp(sp.x-P.x, sp.z-P.z) < sp.r) return {kind:'hub', sp, text:`<kbd>E</kbd> ${sp.text}`, label:sp.label}; return null; }
   if(S.prison && !S.prison.open && hyp(S.prison.x-P.x, S.prison.z-P.z) < 1.45) return {kind:'cell', text:P.cellKey ? `<kbd>E</kbd> отпереть клетку (${S.prison.comp.name}, ${S.prison.comp.title})` : `<kbd>E</kbd> поговорить: ${S.prison.comp.name} в клетке`, label:P.cellKey ? 'Отпереть' : 'Говорить'};
-  if(stairs && hyp(stairs.x-P.x, stairs.y-P.z) < 1.25) return {kind:'stairs', text:'<kbd>E</kbd> спуститься по лестнице', label:'Вниз'};
+  if(stairs && !nightIsReturning() && hyp(stairs.x-P.x, stairs.y-P.z) < 1.25) return nightBlocked() ? {kind:'bound',text:'<kbd>E</kbd> осмотреть печать',label:'Печать'} : {kind:'stairs', text:'<kbd>E</kbd> спуститься по лестнице', label:'Вниз'};
   if(S.merchant && hyp(S.merchant.x-P.x, S.merchant.z-P.z) < 1.5) return {kind:'shop', text:'<kbd>E</kbd> поговорить с торговцем', label:'Торговец'};
   if(S.altar && !S.altar.used && hyp(S.altar.x-P.x, S.altar.z-P.z) < 1.5) return {kind:'altar', text:'<kbd>E</kbd> алтарь сделки', label:'Алтарь'};
   for(const g of S.gates.values()) if(g.arena && !g.open && hyp(g.x-P.x, g.y-P.z) < 1.3) return {kind:'arenaShut', text:'Решётка опущена. Она поднимется, когда падёт Хранитель'};
@@ -3996,6 +4002,12 @@ function interactTarget(){
 function interact(){
   if(mode!=='play' || S.over) return;
   const t = interactTarget(); if(!t) return;
+  if(t.kind==='decision'){nightDecision('amulet',t.it);return;}
+  if(t.kind==='ascent'){if(S.depth===8)nightDecision('shaft');else nightAscend(false);return;}
+  if(t.kind==='bound'||(t.kind==='stairs'&&nightBlocked())){
+    const m=monsters.find(o=>o.boundToExit);
+    log('Сначала нужно одолеть хозяина. На карте отмечено его место.','hurt');
+    if(m)S.seen.bound=true;return;}
   if(t.kind==='stairs'){ if(S.depth >= 3 && !S.fl.hit) achieve('ghost'); SFX.p.stairs(); nextLevel(); }
   else if(t.kind==='gear') openGearCard(t.it);
   else if(t.kind==='dig') digCoffin(t.p);
@@ -4864,6 +4876,7 @@ function saveBest(){ if(S.hub) return; const sc=S.cycle*10+S.depth; if(sc>getBes
 const bestText = sc => { const c=Math.floor((sc-1)/10), d=sc-c*10; return c ? `цикл ${ROMAN(c+1)}, глубина ${d}` : `глубина ${d}`; };
 function startCycle(){
   S.cycle++; S.depth = 0; S.over = false;
+  if(nightEnabled()){ nightNewRoad(); S.bossKilled=false; S.seg.boss=false; }
   const P=S.P; P.hp=P.maxhp; P.candle=CANDLE_MAX; P.st={}; P.sta=staMax(); P.keys=0; S.lowWarned=false; S.outWarned=false;
   S.prisonDepth = rint(4, 9); S.nikitaDepth = !S.nikita && rnd() < .55 ? rint(1, 9) : 0;
   resetView(); SFX.p.cycle();
@@ -4902,16 +4915,20 @@ function endGame(won, killer, retreat){
     setTimeout(()=>{ if(S.nikita) nikitaSay('boss'); }, 1400);
   }
   else if(S.nikita && !won){ extra.push(META.ach.nikita ? 'Никита вырвался и удрал наверх, в приют. Он всегда возвращается.' : 'Никита остался в катакомбах. Может, ещё встретитесь.'); S.nikita = false; }
-  META.runs.unshift({hero:S.cls, depth:S.depth, cycle:S.cycle, won:!!won, killer:won?null:(retreat?'Отступление':killer), lvl:P.lvl, ash:ash.sum, comp:S.comp?S.comp.name:null});
+  META.runs.unshift({hero:S.cls, depth:nightDepth(), back:nightIsReturning(), cycle:S.cycle, won:!!won, killer:won?null:(retreat?'Отступление':killer), lvl:P.lvl, ash:ash.sum, comp:S.comp?S.comp.name:null});
   META.runs = META.runs.slice(0,8); META.lastRun = META.runs[0]; META.keeperSaw = false;
   // the hero's grave: the next descent finds it on this depth, with one of the hero's things (rooms.js)
   if(!won && !retreat && S.depth >= 2 && S.depth < MAXD) META.grave = graveOf();
   saveMeta();
-  const stats = `${heroOf().name}, ${S.cycle?`цикл ${ROMAN(S.cycle+1)}, `:''}глубина ${S.depth}, уровень ${P.lvl}, врагов повержено: ${S.kills}.`;
+  const stats = `${heroOf().name}, ${S.cycle?`цикл ${ROMAN(S.cycle+1)}, `:''}глубина ${nightDepth()}, уровень ${P.lvl}, врагов повержено: ${S.kills}.`;
   const ashTxt = ash.sum ? `Пепел: +${ash.sum} (${ash.list.map(p=>`${p[0]}: ${p[1]}`).join(', ')}). Всего пепла: ${META.ash}. Память героя «${heroOf().name}»: +${ash.sum}.` : `Пепла не набралось. Всего пепла: ${META.ash}.`;
   const can = HEROES.filter(h=>!META.heroes.includes(h.id) && heroReqOk(h) && META.ash>=h.cost).map(h=>h.name);
   if(can.length) extra.push(`В приюте теперь можно открыть: ${can.join(', ')}.`);
-  if(won){
+  if(won && nightIsReturning()){
+    META.returned=(META.returned||0)+1;saveMeta();SFX.p.win();
+    log('Ворота Погоста за спиной. Амулет остался под землёй.', 'gold');
+    setTimeout(()=>showCard('С пустыми руками',['Смотритель смотрит на ваши ладони. Затем молча отступает от двери и впускает вас к очагу.',stats,ashTxt,...extra],'homecoming'),700);
+  }else if(won){
     log('Вы поднимаете амулет. Под ногами открывается ещё один спуск.', 'gold'); SFX.p.win();
     setTimeout(()=>showCard('Амулет у вас', [`Вы прошли ${S.cycle?`цикл ${ROMAN(S.cycle+1)}`:'все десять глубин'}.`, stats, ashTxt, ...extra,
       `Можно вернуться в приют или спуститься глубже. Цикл ${ROMAN(S.cycle+2)}: тот же герой, уровень, навыки и снаряжение, но враги заметно сильнее, а Хранитель обзаводится новыми приёмами.`], 'win'), 700);
@@ -4944,11 +4961,11 @@ function showCard(title, paras, kind){
       : `<button class="main" id="ovHub">Вернуться в приют</button>`) + `</div>` + foot;
   // death and victory come in the middle of a fight: for a moment the buttons take nothing (a blow on Space or a click must not press
   // «Вернуться в приют» or «Спуститься в цикл» before the card is read), then the main one gets the focus
-  const hold = kind==='death' || kind==='win', first = () => $('ovCycle') || $('ovGo') || $('ovHub');
+  const hold = kind==='death' || kind==='win' || kind==='homecoming', first = () => $('ovCycle') || $('ovGo') || $('ovHub');
   const cyc=$('ovCycle'); if(cyc) cyc.onclick=()=>{ SFX.init(); startCycle(); closeMenu(); };
   const go=$('ovGo'); if(go) go.onclick=()=>{ SFX.init(); SFX.setTheme(S.theme); closeMenu(); };
   // out of the catacombs with the amulet: the credits roll, then the shelter
-  const hb=$('ovHub'); if(hb) hb.onclick = kind==='win' ? ()=>{ SFX.init(); rollCredits(winLines(), ()=>{ enterHub(); closeMenu(); }); } : ()=>{ SFX.init(); enterHub(); closeMenu(); };
+  const hb=$('ovHub'); if(hb) hb.onclick = (kind==='win'||kind==='homecoming') ? ()=>{ SFX.init(); rollCredits(winLines(), ()=>{ enterHub(); closeMenu(); }); } : ()=>{ SFX.init(); enterHub(); closeMenu(); };
   if(hold){ const bs = [...card.querySelectorAll('.acts button')]; bs.forEach(x => x.disabled = true);
     if(document.activeElement && document.activeElement.blur) document.activeElement.blur();
     setTimeout(() => { if(!card.contains(bs[0])) return; bs.forEach(x => x.disabled = false); const f = first(); if(f) f.focus({preventScroll:true}); }, 900); }
@@ -5041,7 +5058,7 @@ const CHRON = {
   },
   runs(){
     const hn = id => (HEROES.find(h => h.id === id) || HEROES[0]).name;
-    return `<ul class="sk">${META.runs.length ? META.runs.map(r => `<li><span>${hn(r.hero)}${r.comp ? ` и ${r.comp}` : ''}: ${r.cycle ? `цикл ${ROMAN(r.cycle+1)}, ` : ''}глубина ${r.depth}, уровень ${r.lvl}, ${r.won ? 'победа' : lc(r.killer || 'гибель')}</span><span>+${r.ash}</span></li>`).join('')
+    return `<ul class="sk">${META.runs.length ? META.runs.map(r => `<li><span>${hn(r.hero)}${r.comp ? ` и ${r.comp}` : ''}: ${r.cycle ? `цикл ${ROMAN(r.cycle+1)}, ` : ''}глубина ${r.depth}, уровень ${r.lvl}, ${r.won ? (r.back?'возвращение':'победа') : lc(r.killer || 'гибель')}</span><span>+${r.ash}</span></li>`).join('')
       : '<li><span class="muted">Пока пусто.</span></li>'}</ul>`;
   },
 };
@@ -5108,6 +5125,7 @@ function keeperLine(){
   const r = META.lastRun;
   if(!META.runs.length) return KEEPER.first;
   if(r && !META.keeperSaw){ META.keeperSaw=true; saveMeta();
+    if(r.won && r.back) return '«Так и знал. Ты оставил его там. А ведь теперь никто не сторожит глубину.»';
     if(r.won) return META.ach.nikita && rnd()<.5 ? KEEPER.nikita : KEEPER.won; const k=(r.killer||'').toLowerCase();
     if(k==='тьма') return KEEPER.dark; if(/шипы|дротик|решётка|ловушка/.test(k)) return KEEPER.trap; if(k==='отступление') return KEEPER.retreat;
     if(r.depth<=2) return KEEPER.shallow; return `${r.killer}? Знаю таких. В следующий раз держи дистанцию и береги свечу.`; }
@@ -5316,7 +5334,7 @@ const pauseCard = () => showCard('Пауза', ['Игра остановлена
 let themeTimer=null;
 function showThemeTitle(){
   const el=$('themeLbl'), k = isTouch ? 2 : 3;
-  el.innerHTML = S.hub ? `${titleHTML('Приют', 18, k)}<span>Пепла: ${META.ash}</span>`
+  el.innerHTML = nightIsReturning() ? nightTitle() : S.hub ? `${titleHTML('Приют', 18, k)}<span>Пепла: ${META.ash}</span>`
     : `<small>${S.cycle?`Цикл ${ROMAN(S.cycle+1)} · `:''}${S.depth===1?'Поверхность':`Глубина −${S.depth}`}</small>${titleHTML(S.theme.name, 18, k)}<span>${S.theme.sub}</span>`;
   el.classList.add('on'); clearTimeout(themeTimer); themeTimer=setTimeout(()=>el.classList.remove('on'), 3000);
 }
@@ -7700,6 +7718,7 @@ function buildProps(){
 }
 /* ---------- level build & sync ---------- */
 function buildLevel(){
+  nightClearWinch();
   scene.remove(levelGroup);
   levelGroup.traverse(o=>{ if(o.isInstancedMesh && o.dispose) o.dispose(); });
   levelGroup = new THREE.Group(); scene.add(levelGroup);
@@ -7730,7 +7749,7 @@ function buildLevel(){
   levelGroup.add(floors, ceils, walls);
   secretObj = secretAt >= 0 ? secretModel(S.secret) : null; if(secretObj) levelGroup.add(secretObj);
   buildDecor();
-  envSprites = []; buildEnv(); buildProps(); buildRoomExtras();
+  envSprites = []; if(!nightInShaft())buildEnv(); buildProps(); buildRoomExtras();
   setParticles(S.theme.part);
   compObj = null; roosterObj = null; cageObj = null; prisonerObj = null; cloudObjs = new Map(); auxLight.intensity = 0;
   if(S.prison){ cageObj = cageModel(); cageObj.position.set(S.prison.x,0,S.prison.z); levelGroup.add(cageObj);
@@ -7753,6 +7772,7 @@ function buildLevel(){
   if(S.altar){ altarObj = altarModel(S.altar); levelGroup.add(altarObj); npcLight.color.set('#ff2a3a'); npcLight.position.set(S.altar.x,1.7,S.altar.z); npcLight.intensity = .9; }
   for(const g of S.gates.values()){ const o=gateModel(g); levelGroup.add(o); gateObjs.push([g,o]); }
   for(const t of S.traps){ const o=trapModel(t); levelGroup.add(o); trapObjs.push([t,o]); }
+  nightBuildWinch();
   tilesDirty = true;
 }
 let compObj = null, roosterObj = null, cageObj = null, prisonerObj = null, cloudObjs = new Map();
@@ -8872,9 +8892,10 @@ function saveRun(){
     if(v && typeof v === 'object'){ if(v instanceof Map || v instanceof Set || ArrayBuffer.isView(v) || seen.has(v)) return undefined; seen.add(v); }
     return v; })); }catch(e){}
 }
-function readRun(){ try{ const o = JSON.parse(store.get(RUN_KEY, 'null')); return o && o.v === 1 && o.S && o.S.P ? o : null; }catch(e){ return null; } }
+function readRun(){ try{ const o = JSON.parse(store.get(RUN_KEY, 'null')); return o && o.S && o.S.P && (o.v===1 || (o.v===2 && o.S.road && o.floor && o.history && o.floor.tiles?.length===W*H)) ? o : null; }catch(e){ return null; } }
 const clearRun = () => store.del(RUN_KEY);
-const runLabel = o => { const s = o.S, h = HEROES.find(x => x.id === s.cls) || HEROES[0], d = s.depth + 1;
+const runLabel = o => { const s = o.S, h = HEROES.find(x => x.id === s.cls) || HEROES[0], d = o.v===2 ? s.depth : s.depth + 1;
+  if(s.road?.up)return h.name+' · подъём · '+(s.road.shaft?'Колодец цепей':ROMAN(d))+' · '+mmss(s.time||0);
   return `${h.name} · ${s.cycle ? `цикл ${ROMAN(s.cycle+1)} · ` : ''}${d === 1 ? 'погост' : `глубина −${d}`} · ${mmss(s.time || 0)}`; };
 function restoreRun(o){
   const base = makeState(o.S.cls, o.S.seed), P0 = base.P;
@@ -8888,6 +8909,7 @@ function continueRun(){
   if(!S.upot) initPotions();   // (a run saved before the potions came in)
   recalcGear();
   resetView(); applyHeroView(); SFX.p.stairs();
+  if(o.v===2)return nightResume(o);
   nextLevel();
   log('Спуск продолжается с начала этажа.', 'gold');
   return true;
@@ -8897,7 +8919,7 @@ function abandonSaved(){
   const o = readRun(); clearRun(); if(!o) return;
   const keep = S; S = restoreRun(o);
   const ash = bankAsh(false); META.stats.deaths++;
-  META.runs.unshift({hero:S.cls, depth:S.depth, cycle:S.cycle, won:false, killer:'Отступление', lvl:S.P.lvl, ash:ash.sum, comp:S.comp ? S.comp.name : null});
+  META.runs.unshift({hero:S.cls, depth:nightDepth(), back:nightIsReturning(), cycle:S.cycle, won:false, killer:'Отступление', lvl:S.P.lvl, ash:ash.sum, comp:S.comp ? S.comp.name : null});
   META.runs = META.runs.slice(0, 8); META.lastRun = META.runs[0]; META.keeperSaw = false; saveMeta();
   S = keep;
 }
@@ -8922,7 +8944,7 @@ function renderTitle(){
   const k = isTouch ? 2 : Math.round(pxOf() * 2);
   el.innerHTML = `<div class="tmain"><div class="tlogo">${titleHTML('Под свечой', 22, k)}</div>
       <nav class="tmenu">${list.map((it, i) => `<button data-i="${i}" class="${i === titleSel ? 'on' : ''}">${ico('candle', isTouch ? 1 : 2, 'tmark')}<span>${it.name}${it.sub ? `<small>${it.sub}</small>` : ''}</span></button>`).join('')}</nav></div>
-    <div class="tfoot"><span>mirodirr · 2026</span>${isTouch ? '' : '<span>↑ ↓ — выбор · Enter — выбрать</span>'}</div>`;
+    <div class="tfoot"><span>mirodirr · 2026 · Обратная дорога</span>${isTouch ? '' : '<span>↑ ↓ — выбор · Enter — выбрать</span>'}</div>`;
   el.querySelectorAll('.tmenu button').forEach(b => { const i = +b.dataset.i;
     b.onmouseenter = () => { if(i !== titleSel){ titleSel = i; markTitle(); SFX.p.sel(); } };
     b.onclick = () => titlePick(i); });
@@ -8961,7 +8983,7 @@ const askNewGame = () => confirmCard('Новая игра', [`Есть неза�
 // from the pause: in the shelter straight away, in a run after a warning (the floor will have to be done again)
 function toTitle(){
   if(S.hub || S.over){ openTitle(); return; }
-  confirmCard('Главное меню', [`Спуск сохранён в начале этого этажа (${S.depth === 1 ? 'погост' : `глубина −${S.depth}`}).`, '«Продолжить» вернёт вас туда, но всё, что сделано на этаже, придётся пройти заново.'],
+  confirmCard('Главное меню', [`Забег сохранён в начале этого этажа (${S.depth === 1 ? 'погост' : `глубина −${S.depth}`}).`, '«Продолжить» вернёт вас туда, но всё, что сделано на этаже, придётся пройти заново.'],
     'Выйти в меню', openTitle, pauseCard);
 }
 
@@ -9006,7 +9028,7 @@ function winLines(){
 function creditsHTML(win){
   const k = isTouch ? 2 : Math.round(pxOf() * 2), sec = (h, lines) => `<section><h4>${h}</h4>${lines.map(l => `<p>${l}</p>`).join('')}</section>`;
   return `<div class="clogo">${titleHTML('Под свечой', 22, k)}</div>`
-    + (win ? sec('Амулет вынесли', win) : '')
+    + (win ? sec(nightIsReturning()?'Вернулись без амулета':'Амулет вынесли', win) : '')
     + sec('Замысел и игра', ['mirodirr'])
     + sec('Код, тексты и звук', ['Claude (Anthropic)', '<small>по замыслу mirodirr</small>'])
     + sec('В ролях', ['Петух Никита — в роли самого себя', '<small>а также Смотритель, торговцы, узники и все обитатели катакомб</small>'])
@@ -9040,7 +9062,10 @@ function creditsKey(e){ if(['Escape','Enter','Space'].includes(e.code) && !e.rep
 const mini=$('mini'), mctx=mini.getContext('2d'), big=$('bigmap'), bctx=big.getContext('2d'); let bigOn=false, bigT=0, miniN=74, miniImg=null;
 function markers(){
   const out=[], P=S.P;
-  if(stairs && S.seen.stairs) out.push([stairs.x,stairs.y,'#f0e6c4',1.9,'Лестница']);
+  if(nightIsReturning()){ const p=nightReturnPoint();out.push([p.x,p.y,'#a3ffdb',2.2,S.depth===1?'Приют':'Подъём']);
+    for(const n of S.road.falls)if(explored[n.y*W+n.x])out.push([n.x,n.y,'#e28559',1.2,'Завал']);
+  }else if(stairs && S.seen.stairs){out.push([stairs.x,stairs.y,nightBlocked()?'#faac70':'#f0e6c4',1.9,nightBlocked()?'Печать':'Лестница']);
+    if(nightBlocked()&&S.seen.bound){const m=monsters.find(v=>v.boundToExit);out.push([m.x,m.z,'#ff7460',1.7,'Хозяин']);}}
   if(S.merchant && S.seen.merchant) out.push([S.merchant.x,S.merchant.z,'#6fe07a',2,'Торговец']);
   if(S.altar && S.seen.altar) out.push([S.altar.x,S.altar.z,S.altar.used?'#5a4a5a':'#d0306a',2,'Алтарь']);
   if(S.seen.vault) for(const g of S.gates.values()) if(!g.arena) out.push([g.x,g.y,g.open?'#8a7a4a':'#e0a030',1.6,'Сокровищница']);
@@ -9123,7 +9148,7 @@ function drawBig(){
 const setHtml = (id, html) => { const el=$(id); if(el.dataset.h !== html){ el.innerHTML = html; el.dataset.h = html; } };
 const esc = t => String(t).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'})[c]);
 const mmss = t => `${Math.floor(t/60)}:${String(Math.floor(t%60)).padStart(2,'0')}`;
-const placeName = () => S.hub ? `Приют · пепла ${META.ash}` : `${S.cycle?ROMAN(S.cycle+1)+' · ':''}${S.depth===1?'':`−${S.depth} · `}${S.theme.name}`;
+const placeName = () => nightIsReturning() ? 'Подъём · '+nightSecretTitle() : S.hub ? `Приют · пепла ${META.ash}` : `${S.cycle?ROMAN(S.cycle+1)+' · ':''}${S.depth===1?'':`−${S.depth} · `}${S.theme.name}`;
 
 // ---- the item wheel: what you carry, in the order of USABLE; the mouse wheel turns it, F uses the one in the middle ----
 // (the unidentified potions of this run come after the eight usual things)
@@ -9382,6 +9407,461 @@ window.addEventListener('resize', resize);
 (() => { const c=document.createElement('canvas'); c.width=c.height=160; const g=c.getContext('2d'); const d=g.createImageData(160,160);
   for(let i=0;i<d.data.length;i+=4){ const v=Math.random()*255|0; d.data[i]=d.data[i+1]=d.data[i+2]=v; d.data[i+3]=255; } g.putImageData(d,0,0);
   $('grain').style.backgroundImage=`url(${c.toDataURL()})`; })();
+/* ================= Обратная дорога · experimental rules =================
+   Local floor state is detached when the player leaves. No render object is
+   serialized. During the ascent each saved floor is consumed exactly once. */
+let nightHistory = Object.create(null);
+const nightEnabled = () => !!(S && !S.hub && S.road && S.road.v===2);
+const nightIsReturning = () => nightEnabled() && S.road.up;
+const nightReturnPoint = () => nightIsReturning() ? S.road.entry : null;
+const nightBlockedCells = () => nightIsReturning() ? S.road.falls : [];
+const nightCutCells = () => nightIsReturning() ? S.road.cuts : [];
+const nightBlocked = () => nightEnabled() && !S.road.up && S.road.seal && monsters.some(m=>m.boundToExit);
+const nightDepth = () => nightIsReturning() ? MAXD : S.depth;
+const nightPos = n => ({x:n%W, y:(n/W)|0});
+const nightIndex = o => T(o.z??o.y)*W+T(o.x);
+const nightFields = ['merchant','treasury','altar','traps','seen','keyDropped','prison','rooster','props','special','secret',
+  'decor','arena','nightYard','fl','rekindled','curse'];
+const nightSkip = new Set(['tgt','wtg','lastTgt','hazIn','_dt']);
+const nightEncode = o => JSON.stringify(o,(k,v)=>nightSkip.has(k) ? undefined : v);
+const nightData = arr => Array.from(arr).join('');
+const nightBytes = str => Uint8Array.from(str,Number);
+function nightNewRoad(){
+  nightHistory=Object.create(null);
+  S.road={v:2,up:false,seal:false,entry:null,falls:[],cuts:[],shaft:false};
+}
+function nightFloor(){
+  const local={};
+  for(const k of nightFields) if(S[k]!==undefined) local[k]=S[k];
+  return {d:S.depth,entry:S.road.entry,stairs,local,cellKey:S.P.cellKey,tiles:nightData(map),
+    explored:nightData(explored),props:nightData(S.propBlock||new Uint8Array(W*H)),
+    gates:[...S.gates],reserved:[...S.reserved],monsters,items,chests,hazards};
+}
+function nightLeave(){
+  if(!nightEnabled()){saveRun(); return;}
+  if(S.depth>0 && !S.road.up) nightHistory[S.depth]=JSON.parse(nightEncode(nightFloor()));
+}
+function nightRestore(f){
+  for(const k of nightFields) S[k]=f.local[k]??null;
+  S.depth=f.d; S.theme=THEMES[f.d-1]; S.road.entry=f.entry;
+  S.gates=new Map(f.gates); S.reserved=new Set(f.reserved); S.P.cellKey=!!f.cellKey;
+  map=nightBytes(f.tiles); explored=nightBytes(f.explored); S.propBlock=nightBytes(f.props);
+  dist=new Int32Array(W*H); vis=new Uint8Array(W*H); stairs=f.stairs;
+  monsters=f.monsters; items=f.items; hazards=f.hazards; chests=f.chests;
+  projectiles=[]; S.clouds=[]; S.hubSolid=null; S.hubSpots=null;
+  for(const m of monsters){ m.tgt=null; m.wind=0; m.charging=0; if(!m.ally)m.awake=false; }
+  R=mulberry32(hashStr(S.seed+'#'+S.cycle+'#'+S.depth+(S.road.up?'#back':'')));
+  if(S.road.shaft) S.theme=nightShaftTheme();
+}
+function nightCheckpoint(){
+  if(!nightEnabled() || S.over) return;
+  const hero={};
+  for(const k of Object.keys(S)) if(!RUN_DROP.has(k)&&!nightFields.includes(k)) hero[k]=S[k];
+  const data=nightEncode({v:2,at:Date.now(),S:hero,floor:nightFloor(),history:nightHistory});
+  store.set(RUN_KEY,data);
+  if(store.get(RUN_KEY,null)!==data) log('Не удалось записать этот этаж. Проверьте свободное место в браузере.','hurt');
+}
+function nightResume(o){
+  nightHistory=o.history;
+  nightRestore(o.floor);
+  nightRefresh(false);
+  log(S.road.up?'Обратная дорога продолжается. На карте отмечен выход.':'Спуск продолжается с начала этажа.','gold');
+  return true;
+}
+function nightRefresh(fresh){
+  const P=S.P;
+  P.tile=-1; P.hazIn=null; P.blocking=false; P.dashT=0;
+  if(S.comp){ S.comp.wind=0; S.comp.wtg=null; }
+  dangerDirty=true; dirty=true;
+  computeFOV(); bfsFrom(T(P.x),T(P.z),dist);
+  resetView(); applyHeroView(); buildLevel();
+  showThemeTitle(); fadeIn(); SFX.setTheme(S.theme); refresh();
+  if(fresh) nightCheckpoint();
+}
+// Place the actual generated master at the final approach. A shortage of suitable
+// cells in a room must never strand a run. Keep the original treasure key intact.
+function nightBind(){
+  if(!nightEnabled()) return;
+  const road=S.road;
+  road.entry={x:T(S.P.x),y:T(S.P.z)};
+  road.seal=false;
+  if(!stairs || ![2,5,8].includes(S.depth))return;
+  const reach=bfsFrom(road.entry.x,road.entry.y,new Int32Array(W*H));
+  const order=nightPath(road.entry,stairs,true);
+  const approach=new Set(order.slice(-5));
+  let best=-1,score=Number.MAX_VALUE;
+  const old=monsters.find(m=>m.mini);
+  const avoid=[...items,...chests,...S.traps,...monsters.filter(m=>m!==old),S.prison,S.merchant,S.altar].filter(Boolean);
+  for(const i of floorCells()){
+    const x=i%W,z=(i/W)|0,d=hyp(x-stairs.x,z-stairs.y);
+    if(reach[i]>=9999 || reach[i]<=3 || !walkable(x,z) || d>7 || S.gates.has(i) || avoid.some(m=>hyp(m.x-x,(m.z??m.y)-z)<.85))continue;
+    const value=(approach.has(i)?0:6)+Math.abs(d-2.8)+(los(x,z,stairs.x,stairs.y)?0:6)+
+      (hazards.some(h=>hyp(h.x-x,h.z-z)<h.r+.55)?15:0)+
+      (S.reserved.has(i)?3:0);
+    if(value<score){score=value;best=i;}
+  }
+  if(best<0 && old && reach[nightIndex(old)]<9999)best=nightIndex(old);
+  if(best<0)return;
+  const {x,y}=nightPos(best);
+  let guard=old;
+  if(!guard){
+    const pool=themePool();
+    guard=makeMini(pool.find(t=>!['crow','bat'].includes(t.model))||pool[0],x,y);
+    monsters.push(guard);
+  }
+  Object.assign(guard,{x,z:y,home:[x,y],boundToExit:true});
+  road.seal=true;
+  log('Ступени запечатаны. Проход держит '+guard.name+'.','gold');
+}
+function nightPath(start,goal,near=false){
+  const reach=bfsFrom(start.x,start.y,new Int32Array(W*H));
+  let end=nightIndex(goal);
+  if(near){
+    const cells=DIRS.slice(0,4).map(([dx,dy])=>end+dx+dy*W).filter(i=>reach[i]<9999);
+    if(!cells.length)return [];
+    end=cells.sort((a,b)=>reach[a]-reach[b])[0];
+  }
+  if(!(reach[end]<9999))return [];
+  const route=[end];
+  while(reach[end]>0){
+    const {x,y}=nightPos(end);
+    const step=DIRS.find(([dx,dy])=>reach[end+dx+W*dy]===reach[end]-1&&
+      (!dx||!dy||(walkable(x+dx,y)&&walkable(x,y+dy))));
+    if(!step) return [];
+    end+=step[0]+step[1]*W;
+    route.push(end);
+  }
+  return route.reverse();
+}
+// Re-route a real part of the old path. An intact bypass is preferred. A
+// dead-straight tunnel can acquire a parallel breach in solid, unclaimed rock.
+function nightCaveIn(){
+  const start={x:T(S.P.x),y:T(S.P.z)}, goal=S.road.entry;
+  const path=nightPath(start,goal), road=S.road;
+  const rng=mulberry32(hashStr([S.seed,S.cycle,S.depth,'fault'].join('/')));
+  const safe=new Set();
+  function protect(p,d=0){
+    if(!p||!Number.isFinite(p.x)||!Number.isFinite(p.z??p.y))return;
+    const n=nightIndex(p);
+    for(let i=-d;i<=d;i++)for(let j=-d;j<=d;j++)safe.add(n+i+j*W);
+  }
+  for(const p of [start,stairs,goal])protect(p,2);
+  for(const p of [S.merchant,S.prison,S.rooster,S.altar,S.secret,...S.gates.values(),...S.special.map(t=>t.act),S.comp])protect(p,1);
+  if(S.secret)protect({x:S.secret.fx,y:S.secret.fy},2);
+  for(const p of [...monsters,...items,...chests,...S.traps,...S.props,...hazards])protect(p);
+  for(const c of S.reserved) safe.add(c);
+  if(S.arena)for(let y=S.arena.y-1;y<=S.arena.y+S.arena.h;y++)
+    for(let x=S.arena.x-1;x<=S.arena.x+S.arena.w;x++)safe.add(y*W+x);
+  if(S.nightYard && stairs)protect(stairs,6);
+  const locked=bfsFrom(start.x,start.y,new Int32Array(W*H));
+  for(let n=0;n<map.length;n++)if(map[n]===1&&locked[n]===9999&&!S.propBlock[n])protect(nightPos(n),1);
+  const legal=n=>n%W>1 && n%W<W-2 && n>=2*W && n<W*(H-2) && !safe.has(n);
+  const candidates=path.slice(4,-4).filter(i=>legal(i)).map(i=>[i,rng()]).sort((a,b)=>a[1]-b[1]);
+  const attempt=(n,open)=>{
+    if(!legal(n)||map[n]!==1||!open.every(i=>legal(i)&&!map[i]))return false;
+    map[n]=0; for(const i of open)map[i]=1;
+    const now=bfsFrom(start.x,start.y,new Int32Array(W*H));
+    let ok=now[nightIndex(goal)]<9999;
+    for(let i=0;ok&&i<now.length;i++){
+      if(i!==n && locked[i]<9999 && now[i]>=9999 && !road.falls.some(p=>nightIndex(p)===i))ok=false;
+      if(locked[i]===9999 && now[i]<9999 && !open.includes(i) && !road.cuts.some(p=>nightIndex(p)===i))ok=false;
+    }
+    if(!ok){ map[n]=1;for(const i of open)map[i]=0;return false; }
+    road.falls.push(nightPos(n)); protect(nightPos(n),2);
+    for(const i of open){road.cuts.push(nightPos(i));explored[i]=1;safe.add(i);}
+    return true;
+  };
+  const max=S.depth===1?1:2;
+  for(const [n] of candidates.slice(0,20)){
+    // Use a new side cut when it creates a real bend, leaving all older branches accessible.
+    const options=[];
+    for(const stride of [1,W])if(map[n-stride] && map[n+stride]){
+      for(const off of stride===1?[W,-W]:[1,-1]){
+        const side=[n-stride+off,n+off,n+stride+off];
+        if(!map[n+off] && side.every(i=>legal(i)&&(!map[i]||locked[i]<9999)))options.push(side.filter(i=>!map[i]));
+      }
+    }
+    if(!options.some(o=>attempt(n,o)))attempt(n,[]);
+    if(road.falls.length>=max)break;
+  }
+  // An undisturbed route still gets a fresh breach if two already-connected
+  // open parts of it touch opposite sides of an unclaimed wall.
+  if(!road.cuts.length){
+    for(const n of path.slice(3,-3)){
+      const a=DIRS.slice(0,4).map(([x,y])=>x+y*W).find(t=>{
+        const i=n+t;
+        return legal(i)&&map[i]===0&&locked[i+t]<9999&&
+          Math.abs(locked[i+t]-locked[n])>=3&&!DIRS.some(([x,y])=>map[i+x+y*W] && locked[i+x+y*W]===9999);
+      });
+      if(a){map[n+a]=1;explored[n+a]=1;road.cuts.push(nightPos(n+a));break;}
+    }
+  }
+  // The unlit procession. Never recreate dead enemies. A single new sentry
+  // approaches an otherwise empty stretch between two old landmarks.
+  const trail=nightPath(start,goal);
+  const next=trail.slice(6,-5).filter(i=>legal(i)&&!monsters.some(m=>!m.ally&&hyp(m.x-i%W,m.z-((i/W)|0))<4));
+  if(next.length&&S.depth>1&&S.depth<MAXD){
+    const type=MON.find(m=>m.model===(S.depth>=6?'wraith':'ghost'));
+    if(type){
+      const p=nightPos(next[Math.floor(rng()*next.length)]);
+      const echo=makeMonster(type,p.x,p.y);
+      echo.name='Оставшийся';echo.acc='оставшегося';echo.echo=true;
+      echo.home=[p.x,p.y];monsters.push(echo);
+    }
+  }
+}
+function nightFacePath(){
+  const a={x:T(S.P.x),y:T(S.P.z)},path=nightPath(a,S.road.entry);
+  if(path.length>1){
+    const b=nightPos(path[1]); S.P.yaw=Math.atan2(a.x-b.x,a.y-b.y);S.P.pitch=0;
+  }
+  if(S.comp){const [x,z]=besideCell(a.x,a.y);Object.assign(S.comp,{x,z,wind:0,wtg:null});}
+  return path.length>0;
+}
+function nightBeginReturn(){
+  if(!nightEnabled()||S.road.up||S.depth!==MAXD||!S.bossKilled||S.over)return false;
+  const P=S.P;
+  // All ten original entries must be represented before committing to this route.
+  if(!Array.from({length:MAXD-1},(_,i)=>nightHistory[i+1]).every(Boolean)||!nightPath({x:T(P.x),y:T(P.z)},S.road.entry).length){
+    log('Не нашлось дороги к выходу. Амулет всё ещё здесь.','hurt'); return false;
+  }
+  S.road.up=true; S.road.seal=false;
+  // The amulet stays at the Keeper's feet. It no longer offers the pickup.
+  nightCaveIn(); nightFacePath();
+  log('Амулет остался под землёй. До Приюта придётся идти пешком. На карте отмечен подъём.','gold');
+  nightRefresh(true);
+  return true;
+}
+function nightAscend(useShaft){
+  if(!nightIsReturning()||S.over)return;
+  if(S.depth===1){
+    endGame(true); return;
+  }
+  const road=S.road, P=S.P, target=road.shaft?5:S.depth-1;
+  if(useShaft&&S.depth===8){
+    nightShaft();
+    log('Здесь поднимали гробы. Цепь у дальней стены ещё натянута.','gold');
+  }else{
+    const f=nightHistory[target];if(!f){log('Проход недоступен.','hurt');return;}
+    road.shaft=false; nightRestore(f);
+    const route=nightPath(f.entry,stairs,true);
+    if(!route.length)throw Error('Missing approach on '+target);
+    const a=nightPos(route[route.length-1]);
+    P.x=a.x;P.z=a.y;road.falls=[];road.cuts=[];
+    if(S.nightYard&&stairs){
+      const x=stairs.x-S.nightYard.dx, y=stairs.y-S.nightYard.dz;
+      if(walkable(x,y)&&nightPath({x,y},f.entry).length){P.x=x;P.z=y;}
+    }
+    nightCaveIn();
+    log(target===1?'За воротами Погоста виден свет Приюта.':
+      road.falls.length?'Знакомый путь завален. На карте отмечен выход наверх.':'Путь к Приюту отмечен на карте.','gold');
+  }
+  for(const k of Object.keys(nightHistory))if(+k>=S.depth)delete nightHistory[k];
+  if(!nightFacePath())throw Error('Ascent disconnected at '+S.depth);
+  SFX.p.stairs(); nightRefresh(true);
+}
+function nightDecision(kind,it){
+  setMode('confirm');
+  const box=$('card');box.className='card nightDecision';const shaft=kind==='shaft';
+  const actions=shaft?[
+    ['Через гроты','Пройти две знакомые глубины, VII и VI.',()=>nightAscend(false)],
+    ['Через шахту','По мосткам над колодцем, сразу к Склепу.',()=>nightAscend(true)]
+  ]:[
+    ['Взять амулет','Засчитать победу. Вернуться в Приют или начать следующий цикл.',()=>pickup(it)],
+    ['Оставить и идти наверх','Пройти рушащиеся этажи. Победа засчитается у выхода на Погосте.',()=>nightBeginReturn()]
+  ];
+  box.innerHTML='<h2>'+(shaft?'Две дороги':'Амулет глубин')+'</h2><p>'+(shaft?'Справа скрипит подъёмная цепь. Слева пахнет мокрым камнем.':'«Не бери его. Или бери. Я тоже не послушал.»')+'</p><div class="choices"></div><div class="acts"><button id="nightBack">Отойти</button></div>';
+  const back=()=>{confirmBack=null;closeMenu();};
+  confirmBack=back;
+  $('nightBack').onclick=back;
+  for(const [title,sub,go] of actions){
+    const b=document.createElement('button');b.className='choice';
+    b.innerHTML='<span class="top"><b>'+title+'</b></span><span class="ds">'+sub+'</span>';
+    b.onclick=()=>{if(mode!=='confirm'||S.over)return;confirmBack=null;setMode('play');go();if(!S.over)closeMenu();};
+    box.querySelector('.choices').append(b);
+  }
+  $('nightBack').focus({preventScroll:true});
+}
+function nightTarget(){
+  if(!nightEnabled()) return null;
+  const P=S.P;
+  if(nightIsReturning()){
+    const o=S.road.entry; if(hyp(P.x-o.x,P.z-o.y)<1.33 && los(P.x,P.z,o.x,o.y)){
+      const label=S.depth===1?'В Приют':S.depth===8?'Выбрать':'Наверх';
+      return {kind:'ascent',label,text:'<kbd>E</kbd> '+(S.depth===1?'вернуться в Приют':S.depth===8?'выбрать путь наверх':'подняться выше')};
+    }
+  }else if(S.bossKilled&&S.depth===MAXD){
+    const it=items.find(a=>a.kind==='amulet'&&hyp(P.x-a.x,P.z-a.z)<1.35);
+    if(it)return {kind:'decision',it,label:'Амулет',text:'<kbd>E</kbd> осмотреть амулет'};
+  }
+  return null;
+}
+function nightSecretTitle(){
+  if(S.road.shaft)return 'Колодец цепей';
+  if(S.depth===1)return 'Ограда Приюта';
+  return S.theme.name;
+}
+function nightTitle(){
+  const k=isTouch?2:3;
+  const sub=S.depth===1?'Дойдите до ворот':S.depth===8?'У подъёма расходятся пути':S.road.shaft?'Клеть ведёт в Склеп':'Найдите ступени наверх';
+  return '<small>Обратный путь · '+ROMAN(S.depth)+'</small>'+titleHTML(nightSecretTitle(),18,k)+'<span>'+sub+'</span>';
+}
+
+
+/* A short, distinct return-only branch. Floor coordinates are shared by the
+   collision grid, the open well, the rails and the moving counterweight. */
+function nightShaftTheme(){
+  return {...THEMES[4],name:'Колодец цепей',sub:'Когда-то здесь поднимали гробы',
+    wallTex:'blockSand',floorTex:'tileBrown',wall:'brick',part:'dust',
+    wa:'#917b66',wb:'#665044',fa:'#785441',fb:'#4e3b34',bg:'#0a0808',
+    grade:{tint:'#d5b29b',shade:'#171421',k:.66}};
+}
+const nightPit=(x,z)=>x>=27&&x<=33&&z>=14&&z<=22;
+const nightInShaft=()=>nightIsReturning()&&S.road.shaft;
+function nightShaft(){
+  S.depth=7;S.road.shaft=true;S.road.falls=[];S.road.cuts=[];S.road.entry={x:30,y:8};
+  S.theme=nightShaftTheme();S.nightYard=null;
+  map=new Uint8Array(W*H);dist=new Int32Array(W*H);vis=new Uint8Array(W*H);explored=new Uint8Array(W*H);
+  S.propBlock=new Uint8Array(W*H);S.gates=new Map();S.reserved=new Set();
+  for(const key of ['prison','treasury','altar','rooster','merchant','arena','secret'])S[key]=null;
+  S.traps=[];S.props=[];S.special=[];S.clouds=[];S.seen={};S.fl={};
+  S.keyDropped=false;S.P.cellKey=false;S.decor={blood:[],bones:[],skulls:[],webs:[]};
+  stairs=null;monsters=[];items=[];chests=[];hazards=[];projectiles=[];
+  R=mulberry32(hashStr(S.seed+'#hoist#'+S.cycle));
+  carveRect(24,11,13,15);carveRect(29,8,3,21);
+  for(let y=14;y<=22;y++)for(let x=27;x<=33;x++)map[y*W+x]=0;
+  S.P.x=30; S.P.z=27;
+  // Both catwalks are always passable. The caved-in bays alternate by seed.
+  const west=chance(.5), rx=west?24:36, sx=60-rx;
+  for(const [x,y] of [[rx,19],[rx,20],[sx,16],[sx,17]]){
+    map[y*W+x]=0;S.road.falls.push({x,y});
+  }
+  for(const [x,z] of [[60-sx,14],[sx,22],[29,10],[31,10]])S.props.push({t:'candles',x,z,ry:R()*6});
+  S.props.push({t:'coffin',x:rx,z:16.48,ry:0});
+  S.propBlock[16*W+rx]=1;S.propBlock[17*W+rx]=1;
+  for(let i=0;i<5;i++)S.decor.bones.push([rx+(west?1:-1)+R()*.65,14+R()*7,6*R()]);
+  for(const [x,z,model] of [[west?25:35,14,'skel'],[west?35:25,17,'skelarcher']]){
+    const t=MON.find(m=>m.model===model);if(t){ const m=makeMonster(t,x,z);m.home=[x,z];monsters.push(m); }
+  }
+  for(const x of [25,35])S.traps.push({kind:'spikes',x,z:ri(18,21),wx:0,wy:0,st:'idle',t:0,ph:R()*4,found:false,tick:0});
+  items.push({kind:'use',k:'ogarok',name:useName('ogarok'),x:sx,z:21,seen:false});
+}
+let nightWinch=null;
+function nightClearWinch(){
+  if(!nightWinch)return;
+  for(const g of nightWinch.geos)g.dispose();
+  for(const fire of nightWinch.fires)for(const sprite of fire.children)sprite.material.dispose();
+  // Materials belong to the shared asset cache.
+  nightWinch=null;
+}
+function nightBuildWinch(){
+  if(!nightInShaft())return;
+  const rig=nightWinch={geos:[],loads:[],fires:[]};
+  // This room is tall. The ordinary ceiling frames both doorways.
+  const matrix=new THREE.Matrix4();
+  wallList.forEach((s,i)=>{
+    const x=s%W,z=(s/W)|0;
+    if(nightPit(x,z))walls.setMatrixAt(i,matrix.makeScale(0,0,0));
+    else if(z>=10&&z<=26)walls.setMatrixAt(i,matrix.makeScale(1,3,1).setPosition(x,0,z));
+  });
+  floorList.forEach((s,i)=>{const x=s%W,z=(s/W)|0;
+    if(z>10&&z<26)ceils.setMatrixAt(i,matrix.makeTranslation(x,WH*3,z));
+  });
+  walls.instanceMatrix.needsUpdate=ceils.instanceMatrix.needsUpdate=true;
+  const timber=pmat('woodMid',{color:'#c7a781'}),black=pmat('woodDark',{color:'#675646'}),
+    steel=pmat('metal',{color:'#958978',metalness:.3}),rock=pmat('stoneClean',{color:'#473d3a'});
+
+  const wood=[],brass=[],dark=[],stone=[];
+  function batch(geos,mat,parent=levelGroup){
+    const g=mergeGeos(geos);rig.geos.push(g);const mesh=new THREE.Mesh(g,mat);
+    mesh.castShadow=mesh.receiveShadow=true;parent.add(mesh);return mesh;
+  }
+  function beam(list,x,y,z,X,Y,Z,r){
+    const a=new THREE.Vector3(x,y,z),b=new THREE.Vector3(X,Y,Z),axis=b.clone().sub(a);
+    const box=tbox(r,axis.length(),r);
+    const q=new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,1,0),axis.normalize());
+    box.applyMatrix4(new THREE.Matrix4().makeRotationFromQuaternion(q));box.translate((X+x)/2,(y+Y)/2,(z+Z)/2);list.push(box);
+  }
+  for(const x of [26.5,33.5]){
+    stone.push(tbox(.18,11,9,x,-5.51,18,0,.7));
+    wood.push(tbox(.1,.12,9.3,x,.75,18),tbox(.22,.24,10,x,-.06,18));
+    for(let i=0;i<=6;i++){
+      const z=13.5+1.5*i;wood.push(tbox(.18,.95,.18,x,.39,z));
+      brass.push(tbox(.206,.075,.206,x,.87,z),tbox(.213,.18,.213,x,.09,z));
+    }
+    for(const z of [14,18,22]){
+      dark.push(tbox(.32,14,.32,x-.2*Math.sign(x-30),-1.6,z));
+      beam(wood,x,3.8,z,30,6,z,.19);
+    }
+  }
+  for(const z of [13.5,22.5]){
+    stone.push(tbox(7,11,.2,30,-5.51,z));
+    wood.push(tbox(7.32,.12,.12,30,.75,z),tbox(7.2,.23,.22,30,-.06,z));
+    for(let x=27.9;x<33.4;x+=1.4){
+      wood.push(tbox(.17,.95,.17,x,.39,z));brass.push(tbox(.204,.075,.204,x,.87,z));
+      beam(dark,x,-.2,z,x,-1.7,z+(z>18?-1:1)*1.25,.12);
+    }
+  }
+  for(const z of [14,18,22]){
+    wood.push(tbox(13,.3,.28,30,5.75,z));
+    for(const x of [24,36]){
+      dark.push(tbox(.33,7,.33,x-.42*Math.sign(30-x),3.4,z));
+      beam(wood,x,3.6,z,x+2*Math.sign(30-x),5.7,z,.26);
+    }
+  }
+  for(const z of [10.5,25.5])stone.push(tbox(3.1,4.82,.15,30,4.8,z));
+  // Timber edging follows the crossing. It never projects above a foot.
+  for(const z of [12,24])for(let i=0;i<23;i++)
+    wood.push(tbox(.337,.023,2.4,26.15+i*.35,.011,z));
+  for(const x of [25.7,34.3])for(let i=0;i<29;i++)
+    wood.push(tbox(1.46,.025,.303,x,.012,13.47+i*.32));
+  for(const z of [15.2,20.8]){
+    const x=z>18?30.9:29.1;
+    brass.push(tbox(.045,16,.045,x,-1.6,z));
+    for(let i=0;i<64;i++)brass.push(tbox(i%2?.083:.034,.147,i%2?.034:.083,x,5.7-i*.185,z));
+    const g=new THREE.Group();levelGroup.add(g);g.position.set(x,0,z);
+    const iron=[],crate=[];
+    for(const side of [-1,1]){
+      iron.push(tbox(1.62,.12,1.52,0,side*.88,0));
+      for(const a of [-1,1]){
+        beam(iron,side*.67,.91,a*.61,0,1.88,0,.048);
+        crate.push(tbox(.125,1.8,.125,.69*side,0,.63*a));
+      }
+      for(let i=-2;i<=2;i++){
+        iron.push(tbox(.042,1.72,.05,.69*side,0,.212*i),tbox(.045,1.72,.043,.245*i,0,.65*side));
+      }
+      crate.push(tbox(1.4,.15,.13,0,-.55,.65*side),tbox(.12,.15,1.27,.68*side,-.55,0));
+    }
+    // A suspended fire basket travels with each cage. Both light slots
+    // already exist in the game and would be unused in this chamber.
+    for(const dir of [-1,1]){
+      beam(iron,dir*.41,.83,0,dir*.19,-.18,0,.026);
+      iron.push(tbox(.51,.065,.51,0,-.22+dir*.06,0));
+      crate.push(tbox(.142,.075,.142,dir*.11,-.108,dir*.084,.52));
+    }
+    const fire=flameSprite(10.5,2.4);
+    fire.position.set(0,-.08,0);fire.userData.h.scale.set(1.6,1.6,1);
+    rig.fires.push(fire);g.add(fire);
+    batch(iron,steel,g);batch(crate,timber,g);
+    rig.loads.push(g);
+  }
+  batch(wood,timber);batch(dark,black);batch(stone,rock);batch(brass,steel);
+  nightAnimateWinch();
+}
+function nightAnimateWinch(){
+  if(!nightWinch)return;
+  const rise=Math.sin(S.time*.32-.6)*2.65;
+  nightWinch.loads.forEach((o,i)=>{
+    o.position.y=(i?-rise:rise)-.32;o.rotation.y=.035*Math.cos(S.time*.7+i);
+    const fire=nightWinch.fires[i], k=1+.09*Math.sin(13*S.time+i)+.05*Math.sin(25*S.time);
+    fire.scale.set(k,k,1);
+    const lamp=i?npcLight:auxLight;
+    lamp.position.copy(o.position); lamp.position.y+=.13;
+    lamp.intensity=2.65*k;lamp.color.set(i?'#ff9b43':'#ffb753');lamp.distance=7.6;
+  });
+}
+
+
 /* ================= Boot ================= */
 renderSoundBtn();
 applyQuality();
