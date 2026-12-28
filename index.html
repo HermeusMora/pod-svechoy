@@ -2289,7 +2289,7 @@ const ACH = [
   {id:'rest150', name:'Упокоитель', desc:'Убить 150 нежити.', stat:'undead', n:150, relic:'tooth'},
   {id:'altar10', name:'Завсегдатай алтаря', desc:'Заключить 10 сделок.', stat:'deals', n:10, relic:'shard'},
   {id:'alch25', name:'Алхимик-самоучка', desc:'Выпить 25 неопознанных зелий.', stat:'upots', n:25, relic:'journal'},
-  {id:'daniel', name:'Друг Даниила', desc:'Спасти Даниила (он ещё не спустился в катакомбы).', relic:'glasses', soon:true},
+  {id:'daniel', name:'Друг Даниила', desc:'Спасти Даниила за оградой Погоста, победить и вернуться в Приют.', relic:'glasses'},
   {id:'caches15', name:'Кладоискатель', desc:'Найти 15 тайников за треснувшими стенами.', stat:'caches', n:15, relic:'map'},
   {id:'dark', name:'Тьма ест', desc:'Погибнуть от тьмы.', relic:'waxdoll'},
   {id:'roast', name:'Жаркое', desc:'Погибнуть от огня.', relic:'coalheart'},
@@ -2349,7 +2349,7 @@ function startRun(){
   if(META.nikitaWith){ S.nikita = true; S.nikitaDepth = 0; META.nikitaWith = false; }
   else S.nikitaDepth = rnd() < .55 ? rint(1, 9) : 0;
   META.stats.runs++;
-  nightNewRoad();
+  nightNewRoad(); nightDanielStart();
   // the keeper's blessing: a gift for the road, given in the last talk at the hearth
   if(META.keeperGift && USE_BY_K[META.keeperGift]){ const n = META.keeperGiftN || 1; S.P.inv[META.keeperGift] += n;
     S.giftLog = `Смотритель положил в сумку: ${lc(USE_BY_K[META.keeperGift].name)}${n > 1 ? ` ×${n}` : ''}.`; META.keeperGift = null; META.keeperGiftN = 1; }
@@ -2392,6 +2392,7 @@ function enterHub(quiet){   // quiet: only a backdrop for the title screen
   S.P.tile=-1; computeFOV(); bfsFrom(T(S.P.x),T(S.P.z),dist);
   if(!quiet){ META.visits++; saveMeta();
     log(META.runs.length ? 'Вы снова в приюте. Очаг всё так же трещит.' : 'Вы в приюте над катакомбами. Поговорите со Смотрителем у очага.', 'gold'); }
+  if(!quiet)nightDanielHome();
   resetView(); applyHeroView();
   buildLevel(); showThemeTitle(); SFX.setTheme(HUB_THEME); refresh();
 }
@@ -2745,7 +2746,7 @@ function nextLevel(){
     S.comp.maxhp += 3; S.comp.atk += .5; S.comp.hp = Math.min(S.comp.maxhp, S.comp.hp + Math.round(S.comp.maxhp*.3)); log(`${S.comp.name} спускается следом.`); }
   gearFloorStart();
   saveBest();
-  nightBind();
+  nightBind(); if(S.depth===2)nightDanielPlace();
   nightCheckpoint();
   dangerDirty = true;
   S.P.tile = -1; S.P.hazIn = null;
@@ -3995,6 +3996,7 @@ function interactTarget(){
   if(hasRel('shovel') && S.props){ const p = S.props.find(p => LONG.includes(p.t) && !p.dug && hyp(p.x-P.x, p.z-P.z) < 1.5); if(p) return {kind:'dig', p, text:'<kbd>E</kbd> раскопать гроб', label:'Копать'}; }
   const c = chests.find(c=>hyp(c.x-P.x,c.z-P.z) < 1.3);
   if(c) return {kind:'chest', c, text: S.cls==='thief' && c.mimic ? '<kbd>E</kbd> открыть сундук (от него веет злобой)' : '<kbd>E</kbd> открыть сундук', label:'Открыть'};
+  const ladder = nightDanielTarget(); if(ladder) return ladder;
   // talk to the companion when you look at them (not when they are somewhere behind your back)
   const C = compAlive(); if(C){ const dx = C.x-P.x, dz = C.z-P.z, d = hyp(dx, dz) || 1;
     if(d < 2.3 && (dx*-Math.sin(P.yaw) + dz*-Math.cos(P.yaw))/d > .55) return {kind:'comp', text:`<kbd>E</kbd> поговорить: ${C.name}`, label:'Говорить'}; }
@@ -4012,6 +4014,7 @@ function interact(){
   if(t.kind==='stairs'){ if(S.depth >= 3 && !S.fl.hit) achieve('ghost'); SFX.p.stairs(); nextLevel(); }
   else if(t.kind==='gear') openGearCard(t.it);
   else if(t.kind==='dig') digCoffin(t.p);
+  else if(t.kind==='nightDaniel') nightDanielTalk();
   else if(t.kind==='special') specialAct(t.sp);
   else if(t.kind==='rooster' || t.kind==='pet') talkNikita();
   else if(t.kind==='cell') talkPrisoner();
@@ -4877,7 +4880,7 @@ function saveBest(){ if(S.hub) return; const sc=S.cycle*10+S.depth; if(sc>getBes
 const bestText = sc => { const c=Math.floor((sc-1)/10), d=sc-c*10; return c ? `цикл ${ROMAN(c+1)}, глубина ${d}` : `глубина ${d}`; };
 function startCycle(){
   S.cycle++; S.depth = 0; S.over = false;
-  if(nightEnabled()){ nightNewRoad(); S.bossKilled=false; S.seg.boss=false; }
+  if(nightEnabled()){ nightNewRoad(); S.bossKilled=false; S.seg.boss=false; nightDanielCycle(); }
   const P=S.P; P.hp=P.maxhp; P.candle=CANDLE_MAX; P.st={}; P.sta=staMax(); P.keys=0; S.lowWarned=false; S.outWarned=false;
   S.prisonDepth = rint(4, 9); S.nikitaDepth = !S.nikita && rnd() < .55 ? rint(1, 9) : 0;
   resetView(); SFX.p.cycle();
@@ -4909,6 +4912,7 @@ function endGame(won, killer, retreat){
   const P=S.P, ash=bankAsh(won), st=META.stats;
   if(won) st.wins++; else st.deaths++;
   const extra = [];
+  if(won){nightDanielWin();if(S.nightDaniel?.helped&&!META.ach.daniel)extra.push('Даниил ждёт вас у очага. Вернитесь в Приют, чтобы открыть его очки.');}else nightDanielLost();
   if(won && S.nikita && S.bossKilled){
     META.stats.nikita = (META.stats.nikita||0) + 1;
     if(!META.ach.nikita){ META.ach.nikita = true; extra.push('Достижение: «Спаситель Никиты». Петух Никита теперь живёт в приюте у очага. Удирать вниз он, правда, не перестанет.'); }
@@ -7777,6 +7781,7 @@ function buildLevel(){
   for(const t of S.traps){ const o=trapModel(t); levelGroup.add(o); trapObjs.push([t,o]); }
   nightBuildWinch();
   if(nightEnabled())nightBuildExit();
+  if(nightEnabled())nightDanielBuild();
   tilesDirty = true;
 }
 let compObj = null, roosterObj = null, cageObj = null, prisonerObj = null, cloudObjs = new Map();
@@ -8561,6 +8566,7 @@ function dlgPick(i){
 }
 function dlgEnd(then){
   if(!DLG) return;
+  if(DLG.key==='nightDaniel') nightDanielClose();
   DLG = null; $('dlg').classList.remove('on'); document.body.classList.remove('talking');
   if(then){ mode = 'play'; then(); if(mode === 'play') closeMenu(); }   // then() may open the shop or the altar itself
   else closeMenu();
@@ -8922,6 +8928,7 @@ function continueRun(){
 function abandonSaved(){
   const o = readRun(); clearRun(); if(!o) return;
   const keep = S; S = restoreRun(o);
+  nightDanielLost();
   const ash = bankAsh(false); META.stats.deaths++;
   META.runs.unshift({hero:S.cls, depth:nightDepth(), back:nightIsReturning(), cycle:S.cycle, won:false, killer:'Отступление', lvl:S.P.lvl, ash:ash.sum, comp:S.comp ? S.comp.name : null});
   META.runs = META.runs.slice(0, 8); META.lastRun = META.runs[0]; META.keeperSaw = false; saveMeta();
@@ -8972,6 +8979,7 @@ function titlePick(i){
 function beginNew(){
   frontEnd = false; SFX.setTheme(S.theme); META.visits++; saveMeta();
   log(META.runs.length ? 'Вы в приюте. Очаг всё так же трещит.' : 'Вы в приюте над катакомбами. Поговорите со Смотрителем у очага.', 'gold');
+  nightDanielHome();
   if(!META.introSeen){ META.introSeen = true; saveMeta(); showCard('Под свечой', INTRO(), 'start'); }
   else closeMenu();
 }
@@ -9078,6 +9086,7 @@ function markers(){
   if(S.secret && !S.secret.open && (S.secret.marked || (hasRel('map') && hyp(S.secret.x-P.x, S.secret.y-P.z) < 8 && (S.secret.marked = true)))) out.push([S.secret.x, S.secret.y, '#c8a0ff', 1.6, 'Тайник']);
   for(const sp of S.special || []) if(sp.act && explored[T(sp.act.z)*W+T(sp.act.x)]) out.push([sp.act.x, sp.act.z, sp.act.used ? '#6a6070' : '#e8d8a0', 1.5, SPECIAL[sp.kind].name]);
   for(const t of S.traps) if(t.found) out.push([t.x,t.z,'#c03020',1.2]);
+  nightDanielMark(out);
   // «Чутьё» marks mimics among the chests in red
   for(const c of chests) if(explored[c.z*W+c.x]) out.push([c.x,c.z,c.mimic && rk('sense') ? '#e03030' : '#b8844a',1.3]);
   if(S.prison && S.seen.prison && !S.prison.gone) out.push([S.prison.x,S.prison.z,'#7fb8ff',2,'Темница']);
@@ -10551,6 +10560,352 @@ function nightUpdateExit(dt){
   v.grid.position.y+=dt*3.1;
   if(v.grid.position.y>=2.31)v.grid.visible=false;
   renderer.shadowMap.needsUpdate=true;
+}
+
+/* ---- За оградой. A side visit on II, kept separate from the last hero's grave. ---- */
+// The small roll belongs to this run. It never advances the generator of the floor.
+// Only arriving at II counts. After two misses the next grave is certain, even if
+// an intervening attempt ended on I. A resumed snapshot already contains counted.
+function nightDanielStart(){
+  if(!nightEnabled() || META.ach.daniel) return;
+  const tries = META.nightDaniel?.tries || 0;
+  S.nightDaniel = {available:tries >= 2 || hashStr(S.seed+'#grave1#'+S.cycle)%3 === 0, helped:false};
+}
+function nightDanielPlace(){
+  const d = S.nightDaniel;
+  if(!nightEnabled() || nightIsReturning() || S.depth!==2 || !d || d.counted || META.ach.daniel) return;
+  d.counted = true;
+  if(d.available) d.spot = nightDanielWall();
+  const m = META.nightDaniel || (META.nightDaniel = {});
+  m.tries = d.spot ? 0 : Math.min(2,(m.tries||0)+1);
+  saveMeta();
+  if(d.spot) log('Сверху доносится стук. С перекладин старой лестницы сыплется земля.', 'gold');
+}
+// The ladder hugs a solid wall, outside the player's collision radius. No carving,
+// no key, no replacing a pickup. Check access AFTER the room props and gates.
+function nightDanielWall(){
+  const reach = bfsFrom(T(S.P.x), T(S.P.z), new Int32Array(W*H));
+  const avoid = [S.merchant,S.altar,S.prison,S.rooster,...chests,...items,...S.traps,
+    ...S.special.map(s=>s.act),...S.gates.values(),S.secret,
+    ...S.props.filter(p=>LONG.includes(p.t))].filter(Boolean);
+  const roll = mulberry32(hashStr(S.seed+'#ladder#'+S.cycle));
+  let best, score = -Infinity;
+  for(const s of floorCells()){
+    const x = s%W, z = (s/W)|0, steps = reach[s];
+    if(steps===9999 || steps<3 || S.reserved.has(s) || !walkable(x,z)
+       || (stairs && hyp(x-stairs.x,z-stairs.y)<=5)
+       || avoid.some(p=>hyp(x-p.x,z-(p.z??p.y))<2.8)
+       || hazards.some(p=>hyp(x-p.x,z-p.z)<p.r+.55)) continue;
+    for(const [dx,dz] of DIRS.slice(0,4)){
+      if(!inB(x+dx,z+dz) || map[s+dx+dz*W]!==0) continue;
+      const back = walkable(x-dx,z-dz), clear = back && walkable(x-2*dx,z-2*dz);
+      const n = roll()*5 + (clear?3:back?1:0) + (steps>=7 && steps<=24?3:0)
+        - (monsters.some(m=>hyp(x-m.x,z-m.z)<2)?6:0);
+      if(n>score){ score=n; best={x,z,dx,dz}; }
+    }
+  }
+  return best;
+}
+function nightDanielActive(){
+  return S.depth===2 && !S.hub && nightEnabled() && !nightIsReturning()
+    && !S.nightDaniel?.helped && !META.ach.daniel && S.nightDaniel?.spot;
+}
+function nightDanielMark(out){
+  const a = nightDanielActive();
+  if(a && explored[a.z*W+a.x]) out.push([a.x,a.z,'#e5af6c',1.65,'За оградой']);
+}
+function nightDanielTarget(){
+  const a = nightDanielActive();
+  if(!a) return null;
+  const {x,z,dx,dz} = a, P = S.P;
+  if(hyp(x+dx*.32-P.x,z+dz*.32-P.z)>1.48 || !los(P.x,P.z,x,z)) return null;
+  return {kind:'nightDaniel',text:'<kbd>E</kbd> подняться на Погост за ограду',label:'За ограду'};
+}
+// Bank a promise at the end, never a relic mid-run. Starting another cycle keeps
+// the rescue on the hero. Defeat/retreat ends that promise before the next hub.
+function nightDanielWin(){
+  if(!nightEnabled() || !S.nightDaniel?.helped || META.ach.daniel) return;
+  (META.nightDaniel || (META.nightDaniel={})).pending = true;
+}
+function nightDanielCycle(){
+  if(!nightEnabled()) return;
+  if(META.nightDaniel?.pending){ delete META.nightDaniel.pending; saveMeta(); }
+  if(S.nightDaniel?.helped) S.nightDaniel = {helped:true,counted:true};
+  else nightDanielStart();
+}
+function nightDanielLost(){
+  if(!S.nightDaniel) return;
+  delete S.nightDaniel;
+  if(META.nightDaniel?.pending) delete META.nightDaniel.pending;
+}
+function nightDanielHome(){
+  if(!S.hub || !META.nightDaniel?.pending || !META.lastRun?.won) return;
+  delete META.nightDaniel.pending;
+  achieve('daniel');   // the original unlock, potion hint, log, sound and save
+}
+
+// One model per game. Its ochre knot is visible on the far side of the fence
+// on I and reappears on the ladder and in the dialogue on II.
+let nightDanielSpade, nightDanielRungs;
+function nightDanielMesh(paint){
+  const geo = kitGeo(n=>paint(K(n)));
+  const mesh = new THREE.Mesh(geo,matSet().m());
+  mesh.receiveShadow = mesh.castShadow = true;
+  return mesh;
+}
+function nightDanielShovel(){
+  if(!nightDanielSpade) nightDanielSpade=nightDanielMesh(k=>{
+    k.add(GP.cyl(.024,.022,.89,7),'#bd8959',[0,.68,0],0,1,{surf:'wood'});
+    k.add(GP.cyl(.03,.036,.16,7),'#979398',[0,.27,0],0,1,{surf:'metal'});
+    k.add(GP.cyl(.10,.092,.17,8),'#96908a',[0,.17,0],0,[1,1,.24],{surf:'metal'});
+    k.add(GP.cone(.092,.10,8),'#b0a9a0',[0,.044,0],[PI,0,0],[1,1,.24],{surf:'metal'});
+    for(const s of [-1,1]) k.add(GP.cyl(.012,.017,.106,6),'#817878',[s*.039,1.128,0],[0,0,-s*.55]);
+    k.add(GP.cyl(.018,.018,.15,6),'#ca986b',[0,1.177,0],[0,0,PI/2],1,{surf:'wood'});
+    nightDanielKnot(k,0,.98,.01);
+  });
+  return nightDanielSpade.clone();
+}
+function nightDanielKnot(k,x,y,z){
+  k.add(GP.cyl(.048,.05,.077,7),'#efae52',[x,y,z],[0,0,.09],1,{surf:'cloth'});
+  k.add(GP.box(.14,.059,.02),'#d58a32',[x+.063,y-.047,z+.024],[.14,.06,-.72],1,{surf:'cloth'});
+  k.add(GP.box(.075,.052,.022),'#ab501e',[x+.116,y-.122,z+.025],[0,.06,-1.25],1,{surf:'cloth'});
+}
+function nightDanielBuild(){
+  if(S.depth!==2 || !nightEnabled() || nightIsReturning() || !S.nightDaniel?.spot) return;
+  const {x,z,dx,dz} = S.nightDaniel.spot;
+  if(!nightDanielRungs) nightDanielRungs=nightDanielMesh(k=>{
+    const wood = {surf:'wood',ao:.19}, iron={surf:'metal'};
+    k.add(GP.box(.85,.055,.78),'#201b1a',[0,2.351,.395]);
+    for(const i of [-1,1]){
+      k.add(GP.box(.065,2.35,.067),'#a0744f',[i*.28,1.175,.113],[-.046,0,0],1,wood);
+      for(const h of [.19,1.95]) k.add(GP.box(.082,.068,.095),'#655650',[i*.28,h,.171-.046*h],0,1,iron);
+      k.add(GP.box(.071,.061,.812),'#755133',[i*.404,2.316,.401],0,1,wood);
+    }
+    for(let i=0;i<8;i++){
+      const y=.18+.284*i;
+      k.add(GP.cyl(.026,.031,.541,6),'#c29d6e',[0,y,.181-y*.046],[0,.05,PI/2+.011*Math.sin(i)],1,wood);
+    }
+    for(let i=0;i<6;i++) k.add(GP.rock(.063,i+7),'#7a4c33',[i*.132-.306,.022,.142+.093*Math.sin(i*9)],0,[1,.6,1]);
+    for(let i=0;i<4;i++) k.add(GP.tube([[.38,2.34,.19],[.32,2.27,.25],[.38,2.15,.22],[.34,2.01,.26]],.018,.003,6,4),'#957256',
+      [i*-.204,0,(i%2)*.13],[0,0,0],[1,1,.76+i*.06],wood);
+    nightDanielKnot(k,.277,1.354,.119);
+  });
+  const a = nightDanielRungs.clone();
+  a.position.set(x+dx*.5,0,z+dz*.5);
+  a.rotation.y = Math.atan2(-dx,-dz);
+  levelGroup.add(a);
+}
+
+// Use the same pause, digit keys, touch answers and Escape action as every NPC.
+// The page is the existing grave1. Reading it is optional. Neither a relic drop
+// nor collecting a particular note on I gates the encounter.
+function nightDanielTalk(){
+  if(!nightDanielTarget()) return;
+  const d = S.nightDaniel, leaf = NOTES.find(n=>n.id==='grave1');
+  const read = () => S.journal.some(e=>e.note===leaf.id);
+  const leave = {t:'Вернуться в Подвалы.',end:true};
+  const page = () => ({t:read()?'Перечитать листок.':'Прочесть листок.',go:'page',act(){
+    if(read()) return;
+    if(!(META.notes || (META.notes=[])).includes(leaf.id)){ META.notes.push(leaf.id); saveMeta(); }
+    log('«'+leaf.title+'».','note'); S.journal[S.journal.length-1].note=leaf.id;
+  }});
+  const help = {t:'Подать черенок и вытащить Даниила.',go:'safe',act(){
+    if(d.helped) return;
+    d.helped=true;
+    log('Даниил выбрался из склепа. Победите и вернитесь в Приют за его подарком.', 'gold');
+  }};
+  const box = $('dlg'), view = document.createElement('div');
+  view.id='nightDanielView'; view.setAttribute('aria-hidden','true');
+  view.style.cssText='position:absolute;inset:0;overflow:hidden;background:#0b0a10';
+  box.prepend(view);
+  talk({key:'nightDaniel',name:'За оградой',start:d.open?'crypt':'plot',
+    voice(){
+      const id = DLG.id, scene = id==='safe'?2:(id==='crypt'||id==='wind'?1:0);
+      if(view.dataset.scene!==String(scene)){
+        view.dataset.scene=scene;
+        view.replaceChildren(nightDanielArt(scene));
+      }
+      const who = scene===0 ? 'За оградой' : 'Даниил';
+      $('dName').innerHTML=titleHTML(who,16,null,S.theme.grade.tint)
+        +'<small>'+(scene===1?'Под плитой':'Погост')+'</small>';
+      box.querySelector('.dbox').scrollTop=0;
+    },
+    nodes:{
+      plot:()=>({text:nar('Часовня по ту сторону ограды. На лопате знакомая рыжая лента, под ней листок. Из-под свежей земли доносится стук.'),
+        opts:[{t:hasRel('shovel')?'Поддеть плиту своей лопатой.':'Взять лопату и поддеть плиту.',go:'crypt',act(){ d.open=true; }},page(),leave]}),
+      page:()=>({text:nar(leaf.title)+'. «'+leaf.text+'»',opts:[d.open?{t:'К Даниилу.',go:'crypt'}:{t:'К могиле.',go:'plot'},leave]}),
+      crypt:()=>({text:nar('Внизу блеснули два круглых стекла.')+' «Я Даниил. Если ты могильщик, я всё объясню. Только вытащи сначала!»',
+        opts:[help,{t:read()?'Так ты и есть ветер?':'А что ты скажешь могильщику?',go:'wind'},page(),leave]}),
+      wind:{text:'«Это я засыпал яму. Каждую ночь внизу кто-то скребётся. Сегодня уронил очки, полез за ними, а плита поехала…» '+nar('Обе руки Даниила на виду. Внизу опять скребутся.'),
+        opts:[help,leave]},
+      safe:{text:nar('Даниил выбирается и поправляет очки.')+' «Спасибо. У меня в Приюте вторая пара. Вернёшься — подарю. В них даже на старых склянках надписи разобрать можно».',opts:[leave]},
+    }});
+}
+function nightDanielClose(){
+  $('nightDanielView')?.remove();
+}
+
+// Three stills for this particular conversation, painted once with the game's
+// pixel painter. Keep the essential silhouettes in the portrait-safe centre.
+const nightDanielPlates = [];
+function nightDanielArt(scene){
+  if(nightDanielPlates[scene]) return nightDanielPlates[scene];
+  const canvas = sprite(352,144,P=>{
+    const {rect,tri,line,disc,px} = P, random = mulberry32(2604), R = n=>Math.floor(random()*n);
+    const ink='#0f0d15', black='#090910', iron='#26212b', edge='#655c5f';
+    if(scene!==1){
+      // A moonlit chapel, the cemetery rail seen from the other side.
+      const sky=['#101426','#151e32','#1c2943','#223650','#2c4965','#364f6b','#405978','#516b81','#64778c'];
+      for(let y=0;y<77;y++) for(let x=0;x<352;x++){
+        const d=hyp(x-152,y-32), v=y/10+Math.max(0,3-d/14);
+        px(x,y,sky[Math.min(8,Math.floor(v+((x^y)&1)*.32+random()*.36))]);
+      }
+      for(let i=0;i<80;i++) px(R(352),R(49),'#7a8ea4');
+      disc(152,32,8,'#a1aec4');disc(152,32,7,'#d3d8d1');
+      for(let i=0;i<110;i++){
+        const x=R(352),y=18+R(33);
+        line(x,y,x+R(26),y,sky[Math.min(7,(y/10|0)+R(2))]);
+      }
+      for(let i=0;i<108;i++){
+        const x=R(352);tri(x-6,64,x,32+R(24),x+6,64,'#243145');
+      }
+      // Little belfry and candle slit.
+      rect(177,50,211,70,'#202133');rect(190,36,200,56,'#1b1924');
+      tri(173,53,187,38,201,53,ink);tri(187,39,209,42,217,53,ink);rect(185,43,208,53,ink);
+      tri(186,40,195,22,203,40,ink);line(195,17,195,26,ink);line(191,20,199,20,ink);
+      line(185,40,194,23,'#64667a');line(174,51,185,39,'#64667a');line(178,53,178,65,'#535466');
+      rect(193,37,196,42,black);rect(182,53,187,62,black);rect(200,53,202,60,'#a56b43');line(201,54,201,59,'#efc378');
+      // Boughs, twigs and stone crosses.
+      const bough=(x,y,n,a,w)=>{
+        const u=Math.round(x+n*Math.sin(a)),v=Math.round(y-n*Math.cos(a));
+        line(x,y,u,v,ink,w);
+        if(n>5){ bough(u,v,n*.68,a-.55+random()*.3,Math.max(1,w-2)); bough(u,v,n*.65,a+.63-random()*.3,Math.max(1,w-1)); }
+      };
+      for(const x of [30,69,105,227,283,318]) bough(x,76,23+R(17),random()*.5-.25,7);
+      rect(0,65,351,143,'#171926');
+      for(let i=0;i<60;i++){
+        const x=R(352),y=46+R(18);
+        if(x>132&&x<220) continue;
+        line(x,y,x+R(4),71,'#11141c',3);rect(x-4,y+4,x+5,y+5,'#11141c');
+      }
+      for(const y of [51,63]){ rect(0,y,351,y+2,ink);line(0,y,351,y,'#55536a'); }
+      for(let x=1;x<352;x+=8){
+        const y=43+R(2);line(x,y,x,70,iron,2);line(x,y,x,63,'#434056');tri(x-2,y+5,x+1,y-2,x+4,y+5,ink);
+        px(x,y+1,'#9790a1');line(x,y+5,x,70,ink);
+      }
+      for(const x of [40,89,137,218,272,310]){
+        rect(x-4,38,x+4,74,ink);rect(x-4,40,x+1,69,iron);
+        rect(x-5,37,x+5,40,'#302d39');rect(x-5,37,x+5,37,edge);
+        tri(x-6,37,x,31,x+6,37,iron);
+      }
+      for(let i=0;i<2000;i++){
+        const x=R(352),y=68+R(67);line(x,y,x+R(6),y-R(4),['#202631','#303437','#292831',ink][R(4)]);
+      }
+      // Worn stone, damp mound, shovel with the same ochre ribbon.
+      disc(165,59,11,ink);rect(154,58,176,81,ink);
+      disc(165,59,10,'#7c7774');rect(155,58,175,79,'#635d5e');
+      disc(164,59,9,'#514c51');rect(155,59,173,79,'#514c51');
+      for(let i=0;i<44;i++) px(156+R(17),58+R(18),R(2)?'#695e57':'#36333a');
+      rect(162,54,165,68,iron);rect(158,58,169,61,iron);line(158,62,161,62,'#837771');line(166,62,169,62,'#837771');
+      for(let i=0;i<1200;i++){
+        const x=R(103)-51,y=74+(x*x/162|0)+R(29);
+        line(174+x,y,177+x,y-R(2),['#45302a','#57392c','#2d2125','#3c2925','#704531'][R(5)]);
+      }
+      if(scene===0){
+        line(177,35,186,77,ink,4);line(178,36,187,76,'#965934',3);line(178,36,187,75,'#dfac69');
+        line(173,35,183,33,ink,4);line(174,35,184,33,'#c3844c',2);
+        line(180,45,193,49,'#ac531f',3);line(181,45,193,49,'#f9b548');
+        line(179,43,183,42,'#eaa343',3);rect(181,49,188,56,'#caaf79');line(182,51,186,51,'#77624e');line(182,53,185,53,'#77624e');
+        tri(181,69,193,67,191,81,'#7d7974');tri(181,69,183,78,191,81,'#a19079');line(181,69,193,67,'#d4c197');
+      }
+    } else {
+      // The vault below the stone. No part of the floor simulation is replaced.
+      rect(0,0,351,143,black);
+      for(let row=0;row<14;row++) for(let x=(row%2)*11-24;x<352;x+=23){
+        const y=row*11,c=['#261e20','#352827','#43302a','#2e2226'][R(4)];
+        rect(x,y,x+21,y+9,c);line(x,y,x+20,y,'#51372e');
+        for(let i=0;i<15;i++) px(x+R(21),y+R(9),iron);
+      }
+      disc(176,65,48,ink);rect(128,65,224,98,ink);
+      for(let i=0;i<13;i++){
+        const a=i*PI/13+.012,b=(i+1)*PI/13-.012;
+        const arc=(r,u)=>[Math.round(176+r*Math.cos(u)),Math.round(65-r*Math.sin(u))];
+        const A=arc(45,a),B=arc(45,b),C=arc(33,a),D=arc(33,b);
+        const rock=['#694536','#5d4034','#735442'][R(3)];
+        tri(...A,...B,...D,rock);tri(...D,...C,...A,rock);line(...C,...D,'#a27151');line(...C,...A,'#89644e');
+      }
+      for(let i=0;i<13;i++){
+        const x=126+R(95),y=R(28); line(x,y,x+4,y+12,black);line(x+4,y+12,x+R(6),y+17,black);
+      }
+      for(const x of [145,206]){
+        rect(x-6,65,x+6,91,'#50362d');rect(x-8,63,x+8,66,'#896041');
+        rect(x-1,54,x+1,62,'#d2a972');tri(x-2,54,x,48,x+2,54,'#ffc056');line(x,52,x,54,'#fffaaf');
+      }
+    }
+    if(scene!==0){
+      // A small angular portrait. Keep the round spectacles legible on a phone.
+      const x=176,y=scene===1?53:50;
+      // Folds of the travelling cloak, leather strap, two stitches in the hem.
+      rect(x-19,y+18,x+18,143,'#3b2e31');
+      for(const s of [-1,1]){
+        const color=s<0?'#554241':'#2e232a';
+        line(x+s*19,y+21,x+s*29,y+26,ink,3);
+        tri(x+s*29,y+27,x+s*13,y+15,x+s*45,144,color);
+        tri(x+s*14,y+16,x+s*45,144,x+s*5,144,color);
+        tri(x+s*18,y+20,x+s*30,144,x+s*16,144,'#281e27');
+        tri(x+s*26,y+25,x+s*40,143,x+s*29,119,s<0?'#483437':iron);
+        line(x+s*26,y+26,x+s*34,y+65,s<0?'#70504b':'#4c3435');
+        line(x+s*17,y+18,x+s*26,y+25,s<0?'#bf905a':'#704e38');
+      }
+      tri(x-17,y+21,x+1,y+26,x+3,141,'#54423d');
+      line(x+13,y+20,x-20,129,'#1c151e',5);line(x+13,y+20,x-20,129,'#61402f',3);
+      line(x+13,y+20,x-20,129,'#92613b');
+      for(let j=0;j<3;j++) line(x-8,y+34+j*4,x-2,y+32+j*4,'#291c21');
+      rect(x-8,y+5,x+8,y+21,'#9b6449');
+      line(x-18,y+14,x+4,y+22,'#81502e',5);line(x+4,y+22,x+16,y+13,'#683c2b',5);
+      line(x-17,y+14,x+1,y+20,'#d19254');line(x-1,y+22,x+16,y+13,'#a8683b');
+      disc(x+5,y+24,4,iron);disc(x+5,y+24,3,'#9e6637');disc(x+5,y+24,2,'#56361e');
+      line(x+3,y+22,x+6,y+21,'#edc576');line(x+4,y+24,x+9,y+29,'#c38b4b');
+      for(const side of [-1,1]) disc(x+side*12,y+1,3,'#9e654c');
+      disc(x,y-2,13,'#4e3026');rect(x-11,y-9,x+11,y+7,'#b47754');
+      tri(x-11,y+7,x,y+17,x+11,y+7,'#bd835f');
+      rect(x-5,y+10,x+4,y+13,'#bd835f');line(x-4,y+14,x+3,y+14,'#b67b59');
+      rect(x-9,y-9,x+7,y+6,'#dd9f6b');tri(x-11,y+3,x,y+14,x+5,y+3,'#dca370');
+      tri(x+1,y-1,x-2,y+4,x+2,y+4,'#a76044');px(x-1,y+3,'#f1cb8b');
+      line(x-3,y+8,x+3,y+8,'#70382d');if(scene===2) px(x+4,y+7,'#70382d');
+      for(let i=0;i<9;i++){
+        const u=x-11+i*3,v=y-11-(i<2||i>6?0:4)-R(3);
+        disc(u,v,4,'#301e1e');tri(u-4,v,u+4,v-1,u-2,v+6+R(4),'#402526');line(u-3,v-2,u+1,v-4,'#82513b');
+      }
+      for(const side of [-1,1]){
+        const u=x+6*side;
+        line(x+13*side,y-3,u,y,iron,2);line(u-3,y-7,u+2,y-7,'#442427',2);
+        disc(u,y,5.6,ink);disc(u,y,4.7,'#b69969');disc(u,y,3.8,'#a87956');
+        line(u-2,y-1,u+2,y-1,'#523535');rect(u-2,y,u+2,y+1,'#dfc99d');rect(u-1,y,u,y+1,ink);
+        line(u-3,y-1,u-1,y-3,'#fff5ca');px(u+2,y+2,'#dab98a');
+      }
+      line(x-1,y-1,x+1,y-1,'#e2af6d');
+      if(scene===1){
+        rect(0,83,351,143,ink);
+        for(let u=-8;u<352;u+=72){
+          rect(u,78,u+70,91,'#503a34');rect(u,77,u+70,80,'#8a6746');line(u,78,u+70,78,'#c28653');
+          rect(u,89,u+70,91,'#36242b');line(u,77,u,90,'#90623d');
+          rect(u+7,93,u+77,110,'#251a20');line(u+8,93,u+77,93,'#3a292c');
+        }
+        for(let i=0;i<180;i++){ const u=R(351),v=80+R(27); line(u,v,u+R(5),v,v<89?'#39292b':ink); }
+        for(const u of [152,194]) for(let i=0;i<4;i++){
+          const v=75+Math.abs(i-1);line(u+i*3,v,u+i*3,v+4,'#763e32',3);
+          line(u+i*3,v,u+i*3,v+4,'#c47a50',2);line(u+i*3,v,u+i*3+1,v,'#f1ad6d');
+        }
+      }
+    }
+    // A restrained border of shadow on very wide screens.
+    for(let i=0;i<1600;i++){
+      const n=R(61);px(R(2)?n:351-n,R(144),ink);
+    }
+  },{shade:false,outline:false});
+  canvas.style.cssText='width:100%;height:100%;object-fit:cover;object-position:50% 35%;image-rendering:pixelated';
+  return nightDanielPlates[scene]=canvas;
 }
 
 
