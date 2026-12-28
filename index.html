@@ -3062,7 +3062,7 @@ let mouseHeld = false;
 /* ================= Update ================= */
 function update(dt){
   S.time += dt;
-  if(nightEnabled()){nightAnimateWinch();nightUpdateExit(dt);}
+  if(nightEnabled()){nightAnimateWinch();nightUpdateExit(dt);if(nightIsReturning())nightUpdateRuin(dt);}
   const P = S.P;
   // --- player movement
   let fwd = 0, str = 0;
@@ -7346,6 +7346,8 @@ function buildEnv(){
   const inst = (geo, mtl, n) => { const o=new THREE.InstancedMesh(geo, mtl, Math.max(1,n)); o.frustumCulled=false; if(!n) o.visible=false; levelGroup.add(o); return o; };
   // contact shadows along every wall base
   const ao = inst(aoGeo, aoMat, faces.length); faces.forEach((f,i)=>put(ao,i, f[0]+f[2]*.72, .005, f[1]+f[3]*.72, Math.atan2(f[2],f[3])));
+  const brokenWalls = nightRuinWalls();
+  if(brokenWalls) for(let i=faces.length-1;i>=0;i--) if(brokenWalls.has(faces[i][1]*W+faces[i][0])) faces.splice(i,1);
   const stoneMat = new THREE.MeshStandardMaterial({vertexColors:true, map:DETAIL.map, normalMap:DETAIL.nrm, roughness:.9, color:new THREE.Color(t.wa).multiplyScalar(.32)});
   // one thing per floor tile along the walls, and nothing where a prop, a chest, the stairs or somebody already stands
   const busy = new Set(), mark = (x, z) => busy.add(T(z)*W + T(x));
@@ -7725,6 +7727,7 @@ function buildProps(){
 /* ---------- level build & sync ---------- */
 function buildLevel(){
   nightClearWinch();
+  nightClearRuin();
   nightReleaseExit();
   scene.remove(levelGroup);
   levelGroup.traverse(o=>{ if(o.isInstancedMesh && o.dispose) o.dispose(); });
@@ -7782,6 +7785,7 @@ function buildLevel(){
   nightBuildWinch();
   if(nightEnabled())nightBuildExit();
   if(nightEnabled())nightDanielBuild();
+  nightBuildRuin();
   tilesDirty = true;
 }
 let compObj = null, roosterObj = null, cageObj = null, prisonerObj = null, cloudObjs = new Map();
@@ -10906,6 +10910,491 @@ function nightDanielArt(scene){
   },{shade:false,outline:false});
   canvas.style.cssText='width:100%;height:100%;object-fit:cover;object-position:50% 35%;image-rendering:pixelated';
   return nightDanielPlates[scene]=canvas;
+}
+
+// Return trip only. All positions are visual. The route and collisions live in the game.
+let nightRuinLayer = null;
+function nightRuinWalls(){
+  if (!S || S.hub || !nightIsReturning()) return null;
+  const cells = new Set();
+  for (const {x,y} of nightBlockedCells() || []) {
+    if (Number.isInteger(x) && Number.isInteger(y) && inB(x,y) && map[y*W+x]===0)
+      cells.add(y*W+x);
+  }
+  return cells.size ? cells : null;
+}
+function nightClearRuin(){
+  const layer = nightRuinLayer;
+  nightRuinLayer = null;
+  if (layer) layer.dispose();
+}
+function nightUpdateRuin(dt){
+  if (nightRuinLayer && dt>0) nightRuinLayer.update(Math.min(dt,.1));
+}
+function nightBuildRuin(){
+  nightClearRuin();
+  if (!S || S.hub || !nightIsReturning()) return;
+
+  const group = new THREE.Group(), wallBatch = walls, original = [];
+  group.name = 'Fallen stone';
+  levelGroup.add(group);
+  const own = new Set();
+  function keep(resource){ own.add(resource); return resource; }
+  function dispose(){
+    if (group.parent) group.parent.remove(group);
+    for (const [index,matrix] of original) wallBatch.setMatrixAt(index,matrix);
+    if (original.length) wallBatch.instanceMatrix.needsUpdate = true;
+    for (const item of own) item.dispose();
+    group.clear();
+    own.clear();
+  }
+  const blocked = nightRuinWalls() || new Set();
+  const cuts = new Set();
+  if (typeof nightCutCells === 'function') for (const {x,y} of nightCutCells() || [])
+    if (inB(x,y) && map[y*W+x]===1) cuts.add(y*W+x);
+  const goal = nightReturnPoint();
+  const theme = S.theme, cave = !!theme.cave;
+  const shaft = typeof nightInShaft==='function' && nightInShaft();
+  const cheap = () => isTouch || qLevel==='low';
+  const lean = cheap();
+  const seed = hashStr(S.seed+'#return-stone#'+S.cycle+'#'+S.depth);
+  const random = mulberry32(seed), motion = mulberry32(seed^0x5e191);
+  const signed = () => random()*2-1;
+  // Intact outer crust, body, fresh fracture, splinter or mineral, airborne fines.
+  const palette = shaft ? [0x42372e,0x897362,0xb6a389,0x6a4830,0xb79e80] : [
+    null,
+    [0x434037,0x756f5d,0xafab8a,0x664a2f,0xa69b7a], // weathered limestone
+    [0x482e25,0x975e42,0xc39873,0x70472e,0xb79877], // old fired brick
+    [0x28362a,0x65705a,0x9b9971,0x5d452d,0x969575], // slime and mottled mortar
+    [0x492e25,0x925c45,0xc89268,0x735546,0xc49b7b], // ochre earth
+    [0x383443,0x766e71,0xb6aaa0,0x795034,0xb7afaa], // crypt
+    [0x273337,0x526265,0x8e9b9d,0x514031,0x8d9996], // wet shale
+    [0x242944,0x5c647d,0x9babc7,0x74afbc,0x9baac1], // crystal inclusions
+    [0x47372b,0x85705b,0xcab994,0xa7926a,0xc7b192], // ossuary
+    [0x33262c,0x64504a,0x9d7760,0x97452c,0xb5856e], // clinker
+    [0x35252d,0x6a4440,0xa57965,0x613b29,0xbd9684]  // red porphyry
+  ][S.depth] || [0x403934,0x796f65,0xb6a895,0x735339,0xb3a38f];
+  // The native renderer interprets integer RGB as linear. Keep the albedo of
+  // fresh facets in the same range as nearby walls under the player's light.
+  const colors = palette.map((n,i)=>new THREE.Color(n).convertSRGBToLinear()
+    .multiplyScalar([.99,1.30,1.01,.90,1.05][i]));
+  const cardinals = [[1,0],[-1,0],[0,1],[0,-1]];
+  const reserved = new Set();
+  function reserve(x,z){ reserved.add(T(z)*W+T(x)); }
+  for (const o of [...(S.props||[]), ...chests, ...items, ...(S.traps||[]), ...hazards,
+                    ...monsters,S.comp,S.prison,S.merchant,S.altar,S.rooster]) if (o) reserve(o.x,o.z??o.y);
+  for (const i of S.gates.keys()) reserved.add(i);
+  if (stairs) reserve(stairs.x,stairs.y);
+  if (S.secret) { reserve(S.secret.fx,S.secret.fy); reserve(S.secret.x,S.secret.y); }
+  function clearAt(x,z){
+    return walkable(x,z) && !reserved.has(z*W+x) &&
+      (!goal || Math.max(Math.abs(x-goal.x),Math.abs(z-goal.y))>1);
+  }
+
+  // A tiny greyscale aggregate shared by the stone, wood and moving debris.
+  // No changes to the original textures, lighting, fog or tone mapping.
+  const material = keep(new THREE.MeshStandardMaterial({
+    map:DETAIL.map, vertexColors:true, roughness:S.depth===6 ? .66 : .96
+  }));
+  const makeBatch = () => ({p:[],uv:[],rgb:[]});
+  const shell = makeBatch(), rubble = makeBatch();
+  function faceOf(x,z,nx,nz){
+    return {x,z,nx,nz, fx:x+nx, fz:z+nz, cell:(z+nz)*W+x+nx};
+  }
+  // Local coordinates (u,y,d). Positive d points from the wall cell into the room.
+  function tri(batch,f,a,b,c,pigment,tone=1){
+    const color=colors[pigment];
+    for (const p of [a,b,c]) {
+      const [u,h,d] = p;
+      batch.p.push(f.x+f.nz*u+f.nx*d, h, f.z-f.nx*u+f.nz*d);
+      batch.uv.push((u+d*.39)*1.76, (h+d*.63)*1.76);
+      const light=tone*(p[3]??1);
+      batch.rgb.push(color.r*light,color.g*light,color.b*light);
+    }
+  }
+  function quad(batch,f,a,b,c,d,pigment,tone){
+    tri(batch,f,a,b,c,pigment,tone);
+    tri(batch,f,a,c,d,pigment,tone);
+  }
+  function geometry(batch){
+    const geo=keep(new THREE.BufferGeometry());
+    geo.setAttribute('position',new THREE.Float32BufferAttribute(batch.p,3));
+    geo.setAttribute('uv',new THREE.Float32BufferAttribute(batch.uv,2));
+    geo.setAttribute('color',new THREE.Float32BufferAttribute(batch.rgb,3));
+    geo.computeVertexNormals();
+    geo.computeBoundingSphere();
+    return geo;
+  }
+  function finish(batch,name,casts){
+    if (!batch.p.length) return;
+    const mesh=new THREE.Mesh(geometry(batch),material);
+    mesh.name=name; mesh.receiveShadow=true; mesh.castShadow=casts;
+    group.add(mesh);
+  }
+
+  // Continuous skin over a slightly recessed shadow caster. Its outer seams
+  // stay exactly on the grid, even where an old passage met another collapse.
+  function skin(f){
+    let prev;
+    for (let k=0;k<=5;k++){
+      const line=[];
+      for (let j=0;j<=3;j++){
+        const inner=j>0&&j<3&&k>0&&k<5;
+        const depth=inner?.457+.025*signed():.5;
+        line.push([j/3-.5+(inner?.075*signed():0), WH*k/5+(inner?.18*signed():0),
+                   f.tall?.504+(.5-depth)*.3:depth, .61+random()*.35]);
+      }
+      if (prev) for (let j=0;j<3;j++)
+        quad(shell,f,prev[j],prev[j+1],line[j+1],line[j],0,.69);
+      prev=line;
+    }
+  }
+  // A split slab with clipped corners, a tilted front and a small broken arris.
+  // Its edge is the colour of the underlying material, not an emissive outline.
+  function slab(f,u,y,w,h,ang,d,thick,pigment,tone,kind='ashlar'){
+    const co=Math.cos(ang),si=Math.sin(ang);
+    const near=Math.min(.745,d), tipU=.03*signed(), tipY=.022*signed();
+    const ring = kind==='beam' ?
+      [[-1,-1],[.81,-1],[1,.34],[.72,1],[-1,1]] :
+      kind==='rough' ?
+      [[-.86,-.61],[-.2,-1],[.82,-.7],[1,.06],[.55,.93],[-.28,1],[-1,.32]] :
+      [[-1,-.72],[-.81,-1],[.82,-1],[1,-.43],[.94,.76],[.58,1],[-.86,1],[-1,.65]];
+    const face=[], edge=[], heel=[];
+    for (const [a,b] of ring) {
+      const jitter=kind==='beam'?.01:kind==='rough'?.17:.067;
+      const du=(a+signed()*jitter)*w*.5, dy=(b+signed()*jitter)*h*.5;
+      const U=du*co-dy*si, Y=du*si+dy*co;
+      const inset=kind==='beam'?.958:kind==='rough'?.77:.885;
+      const front=near+a*tipU+b*tipY;
+      const ao=.76+.24*b+.04*signed();
+      face.push([u+U*inset,y+Y*inset,front,ao]);
+      edge.push([u+U,y+Y,front-.022,ao]);
+      heel.push([u+U*.97,y+Y*.96,near-thick,.40]);
+    }
+    for (let j=1;j<face.length-1;j++) tri(rubble,f,face[0],face[j],face[j+1],pigment,tone);
+    for (let j=0;j<face.length;j++){
+      const k=(j+1)%face.length;
+      const broken=kind!=='beam' && j>=3 && j<=5 && random()<.48;
+      quad(rubble,f,edge[j],edge[k],face[k],face[j],broken?2:pigment,tone*(broken?.58:1.04));
+      quad(rubble,f,heel[j],heel[k],edge[k],edge[j],pigment,tone*.49);
+    }
+  }
+  // Low rubble is a collection of angular, flat-bottomed fragments, not spheres.
+  function chip(f,u,d,w,h,pigment,tone,y=0){
+    const n=5, rot=random()*PI, base=[];
+    const top=[u+signed()*w*.18,y+h,d+signed()*w*.21,1];
+    const peak=[u+signed()*w*.26,y+h*.81,d+w*.22,.91];
+    for (let i=0;i<n;i++){
+      const a=rot+i*PI*2/n, r=w*(.78+.22*signed());
+      base.push([u+Math.cos(a)*r,y-.004,d-Math.sin(a)*r*.77,.47+random()*.28]);
+    }
+    for (let j=0;j<n;j++)
+      tri(rubble,f,base[j],base[(j+1)%n],j===2?peak:top,pigment,tone*(.8+random()*.32));
+    tri(rubble,f,base[2],peak,top,pigment,tone);
+    tri(rubble,f,peak,base[3],top,pigment,tone);
+  }
+  function scree(f,amount,spread,offset=0){
+    for (let j=0;j<amount;j++){
+      const t=random(), w=.025+.088*(1-t)*(1-t);
+      chip(f,offset+signed()*.41,.59+spread*t,w,w*(.45+random()*.65),random()<.23?2:1,.61+random()*.58);
+    }
+  }
+  // On a blocked cell the weight sits low. A split beam or mineral seam tilts
+  // against the upper stones. The silhouette stays a full obstruction.
+  function buried(f){
+    const side=random()<.5?1:-1;
+    const kind=cave?'rough':'ashlar';
+    const rock=(u,y,w,h,r,d,p=1,t=1) => slab(f,(u+signed()*.042)*side,y+.034*signed(),
+      w*(.97+.09*signed()),h*(.96+.12*signed()),(r+.09*signed())*side,d,.24,p,t,kind);
+    rock( .07,2.29,.98,.40, .12,.524,1,.65);
+    rock(-.33,1.96,.50,.66,-.24,.551,1,.78);
+    rock( .19,1.83,.77,.49,-.41,.532,0,1.22);
+    rock( .35,1.41,.53,.42, .65,.543,1,.87);
+    rock(-.16,1.42,.74,.50,-.19,.563,1,.99);
+    rock(-.36, .99,.47,.74,-.30,.593,0,1.25);
+    rock( .16,1.01,.71,.47, .28,.571,1,.9);
+    rock( .37, .68,.44,.55,-.34,.565,1,.78);
+    rock(-.11, .65,.86,.54,-.48,.614,1,.87);
+    rock(-.33, .29,.61,.41,-.32,.633,1,.81);
+    rock( .24, .26,.79,.53, .15,.649,1,.87);
+    rock(-.05, .13,.59,.35, .29,.701,1,.87);
+    if (cave){
+      rock(.25,1.94,.17,.91,-.50,.612,3,.83);
+      rock(.09,1.79,.09,.48,-.59,.626,3,.92);
+      rock(-.30,.69,.34,.71,-.47,.66,1,.77);
+    } else if (theme.wall==='bone') {
+      // Short ivory shafts from the opened ossuary, caught in the stone.
+      for (const [u,h,l,r] of [[-.19,1.39,.53,.27],[.18,.74,.38,-.75],[-.31,.43,.41,-1.32]]){
+        slab(f,u*side,h,l,.063,r*side,.662,.12,2,1.25,'beam');
+        for(const k of [-1,1]) slab(f,(u+k*l*.46*Math.cos(r))*side,h+k*l*.46*Math.sin(r),
+                                    .101,.119,r*side,.676,.13,2,1.06,'rough');
+      }
+    } else {
+      const angle=-.64-random()*.26;
+      slab(f,-.055*side,1.19,1.19,.15,angle*side,.644,.192,3,.72,'beam');
+      slab(f,.14*side,.97,.56,.026,(angle-.07)*side,.661,.103,3,1.52,'beam');
+      slab(f,-.28*side,1.48,.43,.038,(angle+.08)*side,.664,.14,3,1.72,'beam');
+    }
+    if (!clearAt(f.fx,f.fz)) return;
+    for (let j=0;j<5;j++) chip(f,(j-2)*.185,.74+random()*.092,.133+random()*.071,.09+random()*.164,1,.77+random()*.24);
+    scree(f,lean?10:17,.74);
+  }
+  // In contrast, a newly opened breach is empty at eye height. Only its
+  // shoulders and foot show broken surfaces. Never bridge the walkable centre.
+  function brokenEdge(f,cut){
+    const side=random()<.5?1:-1;
+    const kind=cave?'rough':'ashlar';
+    slab(f,.21*side,WH-.091,.57,.30,.23*side,.606,.151,1,.80,kind);
+    slab(f,-.17*side,WH-.027,.40,.25,-.28*side,.549,.14,1,.75,kind);
+    if (cut){
+      for (let i=0;i<5;i++){
+        // A visible fracture edge and a lower lip, both clear of the walking line.
+        slab(f,side*(.36+.044*signed()),.36+i*.38,.26+random()*.16,.41,.19*signed(),
+          .561+.044*random(),.15,(i===1||i===4)?2:1,.82+random()*.15,kind);
+      }
+      slab(f,-.20*side,.13,.64,.26,-.20*side,.61,.16,1,.94,kind);
+    }
+    chip(f,.29*side,.64,.151,.117,1,.88);
+    scree(f,cut?11:5,cut?.52:.32);
+  }
+  const sites=[], siteCells=new Set();
+  function site(f,priority){
+    if (siteCells.has(f.cell) || !clearAt(f.fx,f.fz)) return;
+    siteCells.add(f.cell);
+    sites.push({...f,priority,used:false});
+  }
+  const matrix = new THREE.Matrix4();
+  const eligible = [];
+  for (let i=0;i<wallList.length;i++){
+    const s=wallList[i], x=s%W, z=(s/W)|0;
+    const fresh=blocked.has(s), height=wallBatch.instanceMatrix.array[i*16+5];
+    // Hidden shaft walls and the cut-down fence on the surface have no lintel.
+    if (height<.99) continue;
+    if (fresh){
+      // The core remains opaque. Save its original transform for a same-level rebuild.
+      wallBatch.getMatrixAt(i,matrix);
+      original.push([i,matrix.clone()]);
+      if (height<1.01) matrix.scale(new THREE.Vector3(.82,1,.82));
+      wallBatch.setMatrixAt(i,matrix);
+    }
+    if (!fresh && S.secret && s===S.secret.y*W+S.secret.x) continue;
+    for (const [dx,dz] of cardinals){
+      const f=faceOf(x,z,dx,dz);
+      if (fresh){
+        f.tall=height>1.01;
+        skin(f);
+        if (map[f.cell]===1) {
+          buried(f);
+          site(f,3);
+        }
+      } else if (clearAt(f.fx,f.fz)) {
+        if (cuts.has(f.cell)){
+          brokenEdge(f,true);
+          site(f,2);
+        } else {
+          eligible.push(f);
+        }
+      }
+    }
+  }
+  if (original.length) wallBatch.instanceMatrix.needsUpdate = true;
+  // Local falls are possible even when navigation had no legal cell to close.
+  // Restrict permanent scarring to a sparse set of sites, also near the entry.
+  const P=S.P, frontX=-Math.sin(P.yaw),frontZ=-Math.cos(P.yaw);
+  const marks=[];
+  for (const f of eligible){
+    if (siteCells.has(f.cell)) continue;
+    const dx=f.fx-P.x, dz=f.fz-P.z, d=Math.hypot(dx,dz);
+    const inSight=d>=1.7 && d<4.8 && (dx*frontX+dz*frontZ)>d*.68 && vis[f.cell];
+    if (inSight || random()<.20) {
+      // Give the opening view one real damaged edge, then scatter across
+      // the entire floor instead of exhausting the budget in map row order.
+      marks.push({f,weight:(inSight?2:0)+random()});
+      siteCells.add(f.cell);
+    }
+  }
+  marks.sort((a,b)=>b.weight-a.weight);
+  marks.forEach(({f},i)=>{
+    const special=i<(lean?10:20);
+    if (special) brokenEdge(f,false);
+    sites.push({...f,priority:special?1:0,used:false});
+  });
+  finish(shell,'Rubble shadow backing',true);
+  finish(rubble,'Broken faces and scree',false);
+
+  // One bounded instance pool of stones and one dynamic quad buffer for dust.
+  // The farther pebbles remain on the floor after a fall. Reuse slots only on
+  // later falls, with a much smaller budget on phones and the low preset.
+  const slots=lean?12:30, puffs=lean?5:12;
+  const pebble = keep(new THREE.IcosahedronGeometry(1,0));
+  const pp=pebble.attributes.position;
+  for (let i=0;i<pp.count;i++){
+    const x=pp.getX(i), y=pp.getY(i), z=pp.getZ(i);
+    const r=.82+.17*Math.sin(5.3*x+4.9*y-6.5*z);
+    pp.setXYZ(i,x*r,Math.max(-.57,y*r)*.84,z*r*.89);
+  }
+  pebble.computeVertexNormals();
+  const cp=new Float32Array(pp.count*3).fill(1);
+  pebble.setAttribute('color',new THREE.BufferAttribute(cp,3));
+  const fragments=keep(new THREE.InstancedMesh(pebble,material,slots));
+  fragments.name='Falling chips';
+  fragments.frustumCulled=false; fragments.receiveShadow=true; fragments.visible=false;
+  group.add(fragments);
+  const v=new THREE.Vector3(), q=new THREE.Quaternion(), e=new THREE.Euler(), scale=new THREE.Vector3();
+  const hide=new THREE.Matrix4().makeScale(0,0,0);
+  const chips=Array.from({length:slots},(_,i)=>{
+    fragments.setMatrixAt(i,hide);
+    fragments.setColorAt(i,colors[i%4===0?2:1]);
+    return {i,live:false};
+  });
+  fragments.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  fragments.count=0;
+  const clouds=Array.from({length:puffs},()=>({age:0,life:0}));
+  const fogGeo=keep(new THREE.BufferGeometry());
+  const pos=new THREE.BufferAttribute(new Float32Array(puffs*12),3);
+  const rgba=new THREE.BufferAttribute(new Float32Array(puffs*16),4);
+  const normal=new THREE.BufferAttribute(new Float32Array(puffs*12),3);
+  const uv=[],idx=[];
+  for (let i=0;i<puffs;i++){
+    uv.push(0,0,1,0,1,1,0,1);
+    const j=i*4;
+    idx.push(j,j+1,j+2,j,j+2,j+3);
+  }
+  fogGeo.setAttribute('position',pos.setUsage(THREE.DynamicDrawUsage));
+  fogGeo.setAttribute('color',rgba.setUsage(THREE.DynamicDrawUsage));
+  fogGeo.setAttribute('normal',normal.setUsage(THREE.DynamicDrawUsage));
+  fogGeo.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
+  fogGeo.setIndex(idx);
+  const size=16, dustData=new Uint8Array(size*size*4).fill(255);
+  for (let j=0;j<size*size;j++){
+    const x=((j%size)+.5)/8-1,y=((j>>4)+.5)/8-1;
+    dustData[j*4+3]=Math.round(6*clamp((1-x*x-y*y)*(.82+.34*signed()),0,1))*42;
+  }
+  const mask=keep(new THREE.DataTexture(dustData,size,size,THREE.RGBAFormat));
+  mask.magFilter=mask.minFilter=THREE.NearestFilter; mask.needsUpdate=true;
+  const fogMat=keep(new THREE.MeshLambertMaterial({
+    color:colors[4],map:mask,vertexColors:true,transparent:true,depthWrite:false
+  }));
+  const fines=new THREE.Mesh(fogGeo,fogMat);
+  fines.name='Local impact dust'; fines.frustumCulled=false; fines.visible=false;
+  group.add(fines);
+  let nextStone=0,nextPuff=0,wait=.28,lastX=-100,lastZ=-100,live=0;
+  function cloud(x,y,z,impact){
+    const a=clouds[nextPuff++%puffs];
+    a.age=0; a.x=x; a.y=y; a.z=z;
+    a.vx=(motion()-.5)*.49; a.vz=(motion()-.5)*.49;
+    a.vy=impact?.13+.15*motion():-.21-.28*motion();
+    a.r=impact?.13+.09*motion():.082+.065*motion();
+    a.life=impact?.62+motion()*.49:.36+motion()*.41;
+    a.alpha=impact?.45:.31;
+  }
+  function startFall(f){
+    f.used=true;
+    const n=cheap()?3:6;
+    const u0=motion()*.22-.11, d0=f.priority===3?.885:.713;
+    const y0=WH-.12;
+    cloud(f.x+f.nx*d0+f.nz*u0,y0,f.z+f.nz*d0-f.nx*u0,false);
+    for (let i=0;i<n;i++){
+      const a=chips[nextStone++%slots];
+      a.live=true; a.f=f; a.delay=.045*i+motion()*.035;
+      a.u=u0+motion()*.24-.12; a.d=d0+motion()*.05;
+      a.y=y0+motion()*.09; a.vy=-.12-motion()*.54;
+      a.du=(motion()-.5)*.68; a.dd=.08+motion()*.27;
+      a.r=(i===0?.092:.034+motion()*.041);
+      a.yaw=motion()*6; a.spin=motion()*4.1-2.05; a.rot=motion()*PI;
+      a.bounces=0; live++;
+      fragments.setMatrixAt(a.i,hide);
+    }
+    fragments.count=Math.min(nextStone,slots);
+    fragments.instanceMatrix.needsUpdate=true;
+    lastX=P.x; lastZ=P.z;
+    wait=4.8+motion()*3.5;
+  }
+  function choose(){
+    // Nothing repeats on a timer while the player stands still.
+    if (!(P.candle>0 || tb('eternal')) || Math.hypot(lastX-P.x,lastZ-P.z)<3) return;
+    const ox=-Math.sin(P.yaw), oz=-Math.cos(P.yaw);
+    let best=null, score=-Infinity;
+    for (const f of sites){
+      if (f.used || !vis[f.cell]) continue;
+      const x=f.fx-P.x, z=f.fz-P.z, d=Math.hypot(x,z);
+      if (d<1.6 || d>4.85) continue;
+      const look=(ox*x+oz*z)/d;
+      if (look<.62 || !los(P.x,P.z,f.fx,f.fz)) continue;
+      const toward=-(x*f.nx+z*f.nz)/d;
+      const v=f.priority+look*.85+toward*.31-Math.abs(d-2.8)*.19;
+      if (v>score){ score=v; best=f; }
+    }
+    if (best) startFall(best);
+  }
+  function integrate(dt){
+    const steps=Math.max(1,Math.ceil(dt*72)), step=dt/steps;
+    for (const a of chips) if (a.live){
+      const f=a.f;
+      if ((a.delay-=dt)>0) continue;
+      const near=f.priority===3?.91:.64, ground=.56*a.r;
+      for (let k=0;k<steps;k++){
+        a.vy-=9.81*step;
+        a.y+=a.vy*step;
+        a.rot+=a.spin*step;
+        a.u+=a.du*step; a.d+=a.dd*step;
+        const limit=.48-a.r;
+        if (Math.abs(a.u)>limit){ a.u=Math.sign(a.u)*limit; a.du*=-.36; }
+        if (a.d<near || a.d>1.41-a.r){ a.d=clamp(a.d,near,1.41-a.r); a.dd*=-.32; }
+        if (a.y<ground && a.vy<0){
+          a.y=ground;
+          if (!a.bounces && a.r>.05)
+            cloud(f.x+f.nx*a.d+f.nz*a.u,.048,f.z+f.nz*a.d-f.nx*a.u,true);
+          a.vy*=-.31; a.du*=.62; a.dd*=.62; a.spin*=-.57;
+          if (++a.bounces===3 || a.vy<.39){
+            a.live=false; a.rot=0; live--;
+            break;
+          }
+        }
+      }
+      const x=f.x+f.nx*a.d+f.nz*a.u, z=f.z+f.nz*a.d-f.nx*a.u;
+      if (a.y>.27 && Math.hypot(P.x-x,P.z-z)<.59){
+        fragments.setMatrixAt(a.i,hide);
+      } else {
+        q.setFromEuler(e.set(a.rot,a.yaw,a.rot*.4));
+        matrix.compose(v.set(x,a.y,z),q,scale.set(a.r*1.14,a.r,a.r*.88));
+        fragments.setMatrixAt(a.i,matrix);
+      }
+    }
+    fragments.instanceMatrix.needsUpdate=true;
+    fragments.visible=fragments.count>0;
+  }
+  function drift(dt){
+    const x=Math.cos(P.yaw),z=-Math.sin(P.yaw);
+    const lit=P.candle>0 || tb('eternal');
+    let count=0;
+    for (const a of clouds){
+      if (a.age>=a.life || (a.age+=dt)>=a.life) continue;
+      const t=a.age/a.life;
+      a.x+=a.vx*dt; a.z+=a.vz*dt; a.y+=a.vy*dt;
+      if (!lit || Math.hypot(P.x-a.x,P.z-a.z)<.92) continue;
+      const r=a.r*(.41+1.48*t), alpha=Math.min(1,t*6)*(1-t)*a.alpha;
+      for (let j=0;j<4;j++){
+        const k=count*4+j, u=(j===0||j===3)?-r:r;
+        pos.setXYZ(k,a.x+x*u,a.y+(j<2?-1:1)*r*.73,a.z+z*u);
+        normal.setXYZ(k,-z,0,x);
+        rgba.setXYZW(k,1,1,1,alpha);
+      }
+      count++;
+    }
+    fines.visible=!!count;
+    if (count) {
+      fogGeo.setDrawRange(0,count*6);
+      pos.needsUpdate=normal.needsUpdate=rgba.needsUpdate=true;
+    }
+  }
+  function update(dt){
+    wait-=dt;
+    if (wait<=0 && !live){ wait=.31; choose(); }
+    if (live) integrate(dt);
+    drift(dt);
+  }
+  nightRuinLayer={dispose,update};
 }
 
 
