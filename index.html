@@ -397,6 +397,20 @@ body.touch .dpanel{min-height:0}
   .ttree{grid-template-columns:1fr}
   .mp-skills{grid-template-columns:1fr}
 }
+/* Leave room for the item wheel and the full-width interaction label on narrow phones. */
+@media (orientation:portrait) and (max-width:560px){
+  body.touch #tUse{bottom:calc(224px + env(safe-area-inset-bottom,0px));right:calc(18px + env(safe-area-inset-right,0px))}
+  body.touch .prompt{bottom:calc(282px + env(safe-area-inset-bottom,0px))}
+  body.touch #tPause,body.touch #tBag{left:calc(8px + env(safe-area-inset-left,0px));transform:none}
+  body.touch #tBag{left:calc(76px + env(safe-area-inset-left,0px))}
+  body.touch .hud{top:calc(56px + env(safe-area-inset-top,0px));width:min(190px,55vw)}
+  body.touch .bossbar{top:calc(156px + env(safe-area-inset-top,0px))}
+  body.touch .toast{top:calc(163px + env(safe-area-inset-top,0px));width:90vw;max-width:90vw;font-size:17px}
+  body.touch .theme .ptitle{max-width:94vw;height:auto!important}
+  body.touch .theme small{letter-spacing:.2em}
+  body.touch .theme{top:max(31%,calc(231px + env(safe-area-inset-top,0px)))}
+  body.touch .nightDecision button{min-height:44px}
+}
 /* ---- stage D: the card of a ring, necklace or relic; the relic list in the bag ---- */
 .card.gearcard{max-width:560px}
 .gtop{display:flex;gap:calc(var(--px)*6);align-items:center;margin:calc(var(--px)*4) 0}
