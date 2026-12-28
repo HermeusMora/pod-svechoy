@@ -2727,6 +2727,7 @@ function nextLevel(){
     const kind = pick(S.theme.haz), r = .45 + R()*.6;
     hazards.push({kind, x:c.x+(R()-.5)*.4, z:c.y+(R()-.5)*.4, r});
   }
+  if(nightEnabled()) S.nightYard = S.depth===1 ? nightPrepareYard() : null;
   if(S.depth===1 && !S.cycle) log('Погост у старой часовни. Под ней начинаются катакомбы, а на десятой глубине лежит амулет.', 'gold');
   else if(S.depth===MAXD) log(S.arena ? 'Десятая глубина. Где-то здесь решётка логова, а за ней ждёт Хранитель.' : 'Десятая глубина. Здесь кто-то ждёт вас.', 'hurt');
   else log(`Глубина ${S.depth}: ${S.theme.name.toLowerCase()}. ${S.theme.sub}.`);
@@ -3060,7 +3061,7 @@ let mouseHeld = false;
 /* ================= Update ================= */
 function update(dt){
   S.time += dt;
-  if(nightEnabled()){nightAnimateWinch();}
+  if(nightEnabled()){nightAnimateWinch();nightUpdateExit(dt);}
   const P = S.P;
   // --- player movement
   let fwd = 0, str = 0;
@@ -7350,6 +7351,7 @@ function buildEnv(){
   if(stairs) mark(stairs.x, stairs.y);
   const free = f => { const k = (f[1]+f[3])*W + f[0]+f[2]; if(busy.has(k)) return false; busy.add(k); return true; };
   if(t.outdoor){
+    if(nightEnabled() && !S.hub && S.depth===1 && S.nightYard && stairs) nightClearPlots(faces);
     // graveyard: dead trees first (the biggest), then headstones and crosses along the walls, grass tufts
     const graveMat = new THREE.MeshStandardMaterial({vertexColors:true, map:DETAIL.map, normalMap:DETAIL.nrm, roughness:.95, color:'#8a8a82'});
     const tw = faces.filter(f=>rr()<.04 && free(f));
@@ -7719,6 +7721,7 @@ function buildProps(){
 /* ---------- level build & sync ---------- */
 function buildLevel(){
   nightClearWinch();
+  nightReleaseExit();
   scene.remove(levelGroup);
   levelGroup.traverse(o=>{ if(o.isInstancedMesh && o.dispose) o.dispose(); });
   levelGroup = new THREE.Group(); scene.add(levelGroup);
@@ -7773,6 +7776,7 @@ function buildLevel(){
   for(const g of S.gates.values()){ const o=gateModel(g); levelGroup.add(o); gateObjs.push([g,o]); }
   for(const t of S.traps){ const o=trapModel(t); levelGroup.add(o); trapObjs.push([t,o]); }
   nightBuildWinch();
+  if(nightEnabled())nightBuildExit();
   tilesDirty = true;
 }
 let compObj = null, roosterObj = null, cageObj = null, prisonerObj = null, cloudObjs = new Map();
@@ -9859,6 +9863,694 @@ function nightAnimateWinch(){
     lamp.position.copy(o.position); lamp.position.y+=.13;
     lamp.intensity=2.65*k;lamp.color.set(i?'#ff9b43':'#ffb753');lamp.distance=7.6;
   });
+}
+
+/* ================= Processional yard, descent and return ================= */
+// The local plan is drawn on an integer grid. (55,20) is *always* the existing
+// stair, +X leads into the crypt. The whole plan rotates, including collision.
+// Fitting the yard does not consume any random numbers or move an existing entity.
+function nightYardIndex(yard) {
+  const {dx,dz}=yard, {x,y}=stairs;
+  return (u,v)=>(y+dz*(u-55)+dx*(v-20))*W+x+dx*(u-55)-dz*(v-20);
+}
+function nightPrepareYard(){
+  if(!stairs || S.hub || !S.theme.outdoor) return null;
+  const old=map, blocks=S.propBlock, n=W*H, px=T(S.P.x), pz=T(S.P.z);
+  const kept=new Uint8Array(n), dist0=bfsFrom(px,pz,new Int32Array(n));
+  const protect=(x,z)=>{if(inB(T(x),T(z)))kept[T(z)*W+T(x)]=1;};
+  for(const a of [S.P,S.prison,S.rooster,...S.props,...S.traps,...monsters,...items,...chests,...hazards]){
+    if(a)protect(a.x,a.z);
+  }
+  for(const i of S.reserved)kept[i]=1;
+  for(let i=0;i<n;i++)if(blocks[i])kept[i]=1;
+  // Where the original landing is in a corner the outer court shifts sideways.
+  // Prefer a long existing approach, blank rock for the facade and a direct
+  // sightline through the gate. The original stair and spawn are never replaced.
+  const fits=[];
+  const cardinal=DIRS.slice(0,4);
+  const oldSteps=Math.min(...cardinal.map(([dx,dz])=>dist0[(stairs.y+dz)*W+stairs.x+dx]));
+  const goal=Math.ceil(oldSteps*7/10);
+  for(const [dx,dz] of cardinal){
+    const index=nightYardIndex({dx,dz});
+    const inside=(u,v)=>{
+      const x=stairs.x+dx*(u-55)-dz*(v-20),z=stairs.y+dz*(u-55)+dx*(v-20);
+      return x>0&&z>0&&x<W-1&&z<H-1;
+    };
+    const start=[37,38,39].find(x=>inside(x,20));
+    if(!start||blocks[index(54,20)]||cageAt(index(54,20)%W,index(54,20)/W|0))continue;
+    // Negative space beyond the border is deliberately solid too.
+    const empty=(u,v)=>!inside(u,v)||!old[index(u,v)];
+    const clear=(u,w)=>{for(let v=20-w;v<=20+w;v++)if(!empty(u,v))return false;return true;};
+    const width=clear(56,2)?2:clear(56,1)?1:0;
+    const deep=empty(56,20)?(clear(57,width)&&clear(58,width)?2:1):0;
+    for(const shift of [0,-1,1,-2,2,-3,3,-4,4,-5,-6]){
+      if(!inside(start,16+shift)||!inside(start,26+shift))continue;
+      let score=(deep?110:0)+width*44+(old[index(54,20)]?60:0)-Math.abs(shift)*33;
+      let shortcut=oldSteps;
+      for(let x=start;x<=54;x++){
+        const row=21+shift;
+        if(old[index(x,row)] || old[index(x,row-1)]) score+=x<=39?13:3;
+        for(let z=16+shift;z<=26+shift;z++){
+          const s=index(x,z);
+          shortcut=Math.min(shortcut,dist0[s]+Math.max(55-x,Math.abs(z-20))-1);
+          for(const [a,b] of cardinal)shortcut=Math.min(shortcut,dist0[s+a+b*W]+Math.max(55-x,Math.abs(z-20)));
+          if(kept[s])score-=1;
+          if(s===pz*W+px)score-=150;
+        }
+      }
+      // Prefer a layout that does not tear a shortcut from the entrance through
+      // the final wall of an otherwise winding level.
+      score-=Math.max(0,goal-shortcut)*30+(start-37)*7;
+      fits.push({dx,dz,shift,width,deep,start,score});
+    }
+  }
+  const trial=new Int32Array(n);
+  let attempts=0;
+  function keep(yard){
+    const {mx,mz}=yard,index=nightYardIndex(yard);
+    // Keep falling masonry out of plinths, graves and the fence.
+    for(let x=mx;x<=mx+1;x++)for(let z=mz-1;z<=mz+1;z++)S.reserved.add(index(x,z));
+    for(const z of yard.fence)S.reserved.add(index(45,z));
+    for(const [x,z] of yard.plots)S.reserved.add(index(x,z));
+    return yard;
+  }
+  for(const {dx,dz,shift,width,deep,start} of fits.sort((a,b)=>b.score-a.score)){
+    const yard={dx,dz,shift,width,deep,start,plots:[],fence:[]};
+    const index=nightYardIndex(yard);
+    map=old.slice();S.propBlock=blocks.slice();
+    const lo=16+shift,hi=26+shift, mid=21+shift;
+    for(let x=start;x<=54;x++)for(let z=lo;z<=hi;z++)map[index(x,z)]=1;
+    // A real island of masonry with a clear ring on all four sides. Fit the
+    // ring between old props, even on cycles with more creatures.
+    let fit=false;
+    for(const xo of [0,1,-1])for(const zo of [0,-1,1,-2,2]){
+      if(fit)continue;
+      const a=40+xo,b=mid+zo;
+      if(a-1<start)continue;
+      let clear=true;
+      for(let x=a-1;x<=a+2;x++)for(let z=b-2;z<=b+2;z++){
+        const i=index(x,z);
+        if(blocks[i]||(x>=a&&x<=a+1&&Math.abs(z-b)<2&&kept[i]))clear=false;
+      }
+      if(clear){yard.mx=a;yard.mz=b;fit=true;}
+    }
+    if(!fit)continue;
+    const {mx,mz}=yard;
+    for(let x=mx;x<=mx+1;x++)for(let z=mz-1;z<=mz+1;z++)map[index(x,z)]=0;
+    for(let z=lo;z<=hi;z++)if(z!==mid-1&&z!==mid&&!kept[index(45,z)]){
+      map[index(45,z)]=0;yard.fence.push(z);
+    }
+    const road=x=>x<=45?mid-.5:20+(mid-20.5)*Math.max(0,(53-x)/8);
+    const add=(x,v,k,d=0)=>{
+      if(x<start)return;
+      const z=v+shift, i=index(x,z);
+      if(kept[i]||!map[i]||S.propBlock[i]||Math.abs(road(x)-z)<.98)return;
+      if(x>=mx-1&&x<=mx+2&&Math.abs(z-mz)<=2)return;
+      S.propBlock[i]=1;yard.plots.push([x,z,k,d]);
+    };
+ for(const [x,z,k,d] of [
+   [38,18,'grave'],[39,18,'grave'],[40,18,'cross'],[41,18,'tree'],[43,17,'grave'],
+   [38,20,'cross',1],[39,20,'grave',1],[43,19,'cross',1],[43,18,'grave',1],
+   [38,23,'tree'],[39,23,'cross',1],[40,24,'grave',1],[41,24,'cross',1],[42,24,'grave',1],
+   [44,23,'cross'],[44,24,'grave'],[38,25,'grave'],[39,25,'grave'],
+   [47,18,'tree'],[48,18,'cross'],[49,18,'grave'],[50,18,'cross'],[50,19,'grave'],
+   [53,19,'grave'],[54,19,'cross'],[47,23,'cross'],[48,23,'grave'],[49,23,'cross'],[50,23,'tree'],
+   [50,22,'grave'],[51,22,'cross',1],[52,22,'grave',1],[54,22,'grave',1],[52,25,'cross'],[53,25,'grave'],
+   [46,25,'grave'],[47,25,'grave'],[48,25,'cross']
+ ])add(x,z,k,d);
+    // Validate with the game's own diagonal rule. Open a broken section of
+    // fence or omit burial plots rather than strand a previously reachable tile.
+    function connected(){
+      bfsFrom(px,pz,trial);
+      if(trial[index(54,20)]===9999 || trial[index(mx-1,mz)]===9999)return false;
+      for(let i=0;i<n;i++)if(trial[i]===9999 && map[i]&&!S.propBlock[i]&&(dist0[i]<9999||!old[i]))return false;
+      return true;
+    }
+    let valid=connected();
+    if(!valid){
+      for(const z of yard.fence){
+        const i=index(45,z);
+        if(old[i]&&(trial[index(44,z)]===9999||trial[index(46,z)]===9999))map[i]=1;
+      }
+      yard.fence=yard.fence.filter(z=>!map[index(45,z)]);
+      valid=connected();
+    }
+    if(!valid){
+      // Check each stone independently only when the fast combined test fails.
+      const all=yard.plots;yard.plots=[];
+      S.propBlock=blocks.slice();
+      if(!connected()){for(const z of yard.fence)map[index(45,z)]=1;yard.fence=[];}
+      if(!connected())continue;
+      for(const p of all){
+        const i=index(p[0],p[1]); S.propBlock[i]=1;
+        if(connected())yard.plots.push(p);else S.propBlock[i]=0;
+      }
+    }
+    // Keep an insulating strip of the old wall where an expanded courtyard
+    // would otherwise open almost directly onto the spawn. The masonry must
+    // not cut either flank of the memorial or leave any cell unreachable.
+    const nearest=()=>Math.min(...cardinal.map(([a,b])=>trial[(stairs.y+b)*W+stairs.x+a]));
+
+    if(!valid)connected();
+    if(nearest()<goal){
+      const seam=[];
+      for(let x=start;x<=54;x++)for(let z=lo;z<=hi;z++){
+        const s=index(x,z);
+        if(!map[s]||old[s]||S.propBlock[s]||x>=mx-1&&x<=mx+2&&Math.abs(z-mz)<=2)continue;
+        if(x===54&&z===20||x===45&&Math.abs(z-mid+.5)<1)continue;
+        if(cardinal.some(([a,b])=>dist0[s+a+b*W]+Math.max(55-x,Math.abs(z-20))<goal)){
+          seam.push(s);map[s]=0;
+        }
+      }
+      if(seam.length&&!connected()){for(const s of seam)map[s]=1;connected();}
+    }
+    const distance=nearest();
+    if(distance>=goal)return keep(yard);
+    if(++attempts>=12)break;
+  }
+  map=old;S.propBlock=blocks;
+  return null; // Exceptional crowded corner. Retain the old route, dress the exit only.
+}
+function nightClearPlots(faces){
+  const {dx,dz,shift}=S.nightYard;
+  for(let i=faces.length-1;i>=0;i--){
+    const [x,z,a,b]=faces[i], u=x+a-stairs.x,v=z+b-stairs.y;
+    const X=55+dx*u+dz*v,Z=20+dx*v-dz*u;
+    if((X>=S.nightYard.start&&X<=54&&Z>=16+shift&&Z<=26+shift)||(X===55&&Math.abs(Z-20)<=3))faces.splice(i,1);
+  }
+}
+
+// Resources for a floor are owned by that floor. Do not dispose shared kit
+// geometries, the shovel or the texture atlas used by the rest of the game.
+let nightExitVisual=null;
+function nightReleaseExit(){
+  if(!nightExitVisual)return;
+  for(const resource of nightExitVisual.owned)resource.dispose();
+  nightExitVisual=null;
+}
+function nightOwn(resource){nightExitVisual.owned.push(resource);return resource;}
+function nightFrame(parent,x,z,dx,dz){
+  const g=new THREE.Group();
+  g.position.set(x,0,z);g.rotation.y=Math.atan2(-dz,dx);parent.add(g);return g;
+}
+function nightMason(parent,ground=false,bright=false){
+   const pos=[],uv=[],col=[],indices=[],tints=new Map();
+   function face(points,colour,l=1,sample=1.13){
+     const n=pos.length/3, a=points[0],b=points[1],c=points[2];
+     const vec=v=>new THREE.Vector3(...v),norm=vec(b).sub(vec(a)).cross(vec(c).sub(vec(a))).normalize();
+     const [t,v]=Math.abs(norm.y)>.68?[0,2]:Math.abs(norm.x)>Math.abs(norm.z)?[2,1]:[0,1];
+     if(!tints.has(colour))tints.set(colour,new THREE.Color(colour));
+     let base=tints.get(colour);
+     for(const p of points){
+       const ao=p[1]<0?.86:p[1]<.04?.63:p[1]<.16?.81:1;
+       pos.push(...p);uv.push(p[t]*sample,p[v]*sample);col.push(l*base.r*ao,l*base.g*ao,l*base.b*ao);
+     }
+     for(let i=1;i<points.length-1;i++)indices.push(n,n+i,n+i+1);
+   }
+   function join(a,b,c,l=1){
+     for(let j=0;j<a.length;j++){
+       const k=(j+1)%a.length;
+       face([a[j],a[k],b[k],b[j]],c,l);
+     }
+   }
+   const stone='#736f66',iron='#373436',slate='#43424a';
+   function box(x,y,z,w,h,d,c=stone,l=1,r=0,b=0){
+     if(w<=0||h<=0||d<=0)throw Error('Box dimension');
+     const ring=(Y,s)=>[[-1,-1],[1,-1],[1,1],[-1,1]].map(([i,j])=>{
+       const a=i*(w/2-s),t=j*(d/2-s);
+       return [x+a*Math.cos(r)+t*Math.sin(r),Y,z+t*Math.cos(r)-a*Math.sin(r)]});
+     b=Math.min(w*.24,d*.24,h*.28,b);
+     const low=ring(y,0),high=ring(y+h-b,0),cap=b?ring(y+h,b):high;
+     join(low,high,c,l);
+     if(b)join(high,cap,c,l*1.25);
+     face(cap,c,l*1.04);face(low,c,l*.78);
+   }
+   // Elevation drawn in z,y. Front faces west. No changes to the light or fog.
+   function extrude(x0,x1,outline,c=stone,l=1,cut=0){
+     const make=x=>outline.map(([z,y])=>[x,y,z]);
+     const near=make(x0+cut),far=make(x1);
+     join(near,far,c,l*.82);
+     if(cut){
+       const mid=outline.reduce(([a,b],[u,v])=>[a+u/outline.length,b+v/outline.length],[0,0]);
+       const cap=outline.map(([u,v])=>[x0,.89*v+.11*mid[1],.89*u+.11*mid[0]]);
+       join(near,cap,c,l*1.17);face(cap,c,l);
+     }else face(near,c,l);
+     face(far,c,l*.79);
+   }
+   function ring(x,z,y,rx,ry,band,n,main=true){
+     const full=main?Math.PI:Math.PI*2;
+     const pt=(a,d)=>[z+(rx+d)*Math.cos(a),y+(ry+d)*Math.sin(a)];
+     for(let i=0;i<n;i++){
+       const s=i*full/n,e=(i+1)*full/n,bump=main&&i===n>>1;
+       const gap=.007/(band+rx),a=s+gap,b=e-gap;
+       extrude(x-.1,x+.32,[pt(s,-.006),pt(s,band+.025),pt(e,band+.025),pt(e,-.006)],'#4d473e',.92);
+       extrude(x-.2-(bump?.055:0),x+.08,[pt(a,bump?-.047:0),pt(a,band+(bump?.07:0)),pt(b,band+(bump?.07:0)),pt(b,bump?-.047:0)],'#918a7a',bump?1.26:.87+.15*Math.sin(i*53),.025);
+     }
+   }
+   function finish(){
+     if(!pos.length)return 0;
+     const g=new THREE.BufferGeometry();
+     for(const [key,a,n] of [['position',pos,3],['uv',uv,2],['color',col,3]]){
+       if(!a.every(Number.isFinite))throw Error(key);g.setAttribute(key,new THREE.Float32BufferAttribute(a,n));
+     }
+     g.setIndex(indices);g.computeVertexNormals();g.computeBoundingSphere();
+     const m=bright?new THREE.MeshBasicMaterial({side:THREE.DoubleSide,vertexColors:true}):new THREE.MeshStandardMaterial({map:DETAIL.map,roughness:1,side:THREE.DoubleSide,vertexColors:true,color:new THREE.Color(ground?.34:.53,ground?.335:.508,ground?.32:.475)});
+     const geo=new THREE.Mesh(nightOwn(g),nightOwn(m));geo.receiveShadow=!bright;geo.castShadow=!bright;parent.add(geo);
+     return indices.length/3;
+   }
+   return {face,box,extrude,ring,finish,stone,iron,slate};
+ }
+
+function nightBuildYard(root,yard){
+ const {mx,mz,shift,deep,width}=yard;
+ const grounds=new THREE.Group();
+ grounds.position.set(-55,0,-20);root.add(grounds);
+ const idx=nightYardIndex(yard),rr=mulberry32(589293);
+ const plots={grave:[],cross:[],tree:[],grass:[]};
+ function place(kind,x,z,width,height,yaw,roll,y=0){
+   const tilt=new THREE.Quaternion().setFromEuler(new THREE.Euler(roll*.42,yaw,roll,'YXZ'));
+   plots[kind].push(new THREE.Matrix4().compose(new THREE.Vector3(x,y,z),tilt,new THREE.Vector3(width,height,width)));
+ }
+
+ const reshape=new Map();
+ const {box,extrude,stone,iron,finish}=nightMason(grounds,true);
+   // Low graves use prop collisions, leaving the view across the plots open.
+   for(const [x,z,t,dir] of yard.plots){
+     const r=(dir?0:Math.PI*.5)+(rr()-.5)*.24;
+     const offset=rr()*.08;
+     if(t==='tree'){
+       box(x,0,z,.82,.16,.79,'#494944',.81,r,.04);
+       place(t,x,z,1.37,1.3+rr()*.38,r,.07,.07);
+       place('grass',x-.275,z+.31,1.45,1.6,r,0);
+     }else{
+       const u=(rr()-.5)*.1,v=(rr()-.5)*.1;
+       const w=.63+.1*rr(),d=.82+.08*rr(),h=.085+rr()*.085;
+       box(x+u,0,z+v,w,h,d,'#544f47',.87,r,.034);
+       box(x+u,h,z+v,w-.09,.06,d-.12,'#817d73',.84,r,.017);
+       place(t,x+u+Math.sin(r)*.244,z+v+Math.cos(r)*.244,1.12+offset,t==='grave'?.76+rr()*.36:.93+rr()*.44,r,(rr()-.5)*.24,h+.04);
+       place('grass',x-.31,z-.28,1.24,1.5,r-.15,0);
+     }
+   }
+
+ // The gravedigger's tool belongs to the plot rather than the walkable strip.
+ const grave=yard.plots.filter(p=>p[2]==='grave')
+   .sort((a,b)=>Math.hypot(a[0]-47,a[1]-19-shift)-Math.hypot(b[0]-47,b[1]-19-shift))[0];
+ if(grave&&typeof nightDanielShovel==='function'&&S.nightDaniel?.available&&!S.nightDaniel.helped){
+   const shovel=nightDanielShovel();
+   shovel.position.set(grave[0]-.21,.10,grave[1]-.29);
+   shovel.rotation.set(.05,-1.13,-.16);grounds.add(shovel);
+ }
+   // The gate is a real two-cell gap flanked by taller stone piers and a ruined wall.
+   for(const z of yard.fence){
+     const jamb=z===19+shift||z===22+shift;
+     const ht=jamb?1.88:[1.39,1.21,1.49][z%3];
+     reshape.set(idx(45,z),ht);
+     box(45,ht-.013,z,1.06,.105,1.005,stone,.95,0,.03);
+     if(jamb){
+       box(45,.01,z,1.09,.28,1.01,stone,.84,0,.026);
+       box(45,ht+.08,z,.79,.19,.8,stone,1.05,0,.036);
+       box(45,ht+.27,z,.55,.13,.55,stone,1.14,0,.029);
+       box(45,ht+.4,z,.3,.22,.3,stone,.94,0,.06);
+       for(const y of [.36,.81,1.26,1.71])box(44.46,y-.05,z,.12,.38,.72,'#79756c',.8+y*.1,0,.027);
+     }else{
+       for(let j=0;j<4;j++){
+         const Z=z-.375+j*.25,h=.38+(Math.sin(z+j/4)*.1)+.09*(j%2);
+         box(45,ht+.077,Z,.044,h,.044,iron,.91);
+         extrude(44.97,45.03,[[Z-.049,ht+h+.06],[Z,ht+h+.216],[Z+.049,ht+h+.06]],iron,1.25);
+       }
+       box(45,ht+.345,z,.047,.045,1,iron);
+     }
+   }
+
+ // The central cross masks the straight view until one of two side ways opens.
+ for(let x=mx;x<=mx+1;x++)for(let z=mz-1;z<=mz+1;z++)reshape.set(idx(x,z),.7);
+     box(mx+.5,.65,mz,2.1,.19,3.06,stone,.75,0,.045);
+     box(mx+.5,.84,mz,1.75,.21,2.68,stone,.88,0,.035);
+     box(mx+.5,1.05,mz,1.2,.53,1.7,stone,.8,0,.022);
+     box(mx+.5,1.58,mz,1.34,.16,1.92,stone,1.14,0,.04);
+     box(mx+.5,1.74,mz,.8,.24,.97,stone,1,0,.025);
+     box(mx+.5,1.98,mz,.33,1.7,.32,stone,1.14,0,.036);
+     box(mx+.5,2.97,mz,.37,.295,1.28,stone,1.12,0,.029);
+     for(const sign of [-1,1])place('grave',mx+.49,mz+sign*1.06,.85,.82,1.59,sign*.08,1.045);
+
+ // Use a separate deterministic sequence for grass and paving.
+ const paving=mulberry32(1005);
+ const lane=x=>x<=45?20.5+shift:20+(.5+shift)*Math.max(0,(53-x)/8);
+ for(let i=0;i<34;i++){
+   const x=36.94+i*.526,z=lane(x)+.08*Math.sin(i*.68);
+   for(const j of [-1,1]){
+     const r=paving(),Y=z+j*.247+(r-.5)*.12,s=idx(T(x),T(Y));
+     if(T(x)<yard.start||r<.13||!map[s]||S.propBlock[s])continue;
+     box(x,-.018,Y,.39+r*.108,.035+.026*r,.375+.077*r,'#7e766a',.87+(r-.5)*.34,(r-.5)*.27,.015);
+   }
+ }
+ for(let i=0;i<235;i++){
+   const x=36.8+rr()*17.4,z=15.67+shift+rr()*10.7,r=rr()*5;
+   if(T(x)<yard.start||!map[idx(T(x),T(z))]||Math.abs(z-lane(x))<.62)continue;
+   place('grass',x,z,1.1+rr()*.9,.76+rr()*1.08,r,0);
+ }
+ finish();
+ const forms={tree:treeGeo,grass:tuftGeo,grave:graveGeo,cross:crossGeo};
+ for(const [k,list] of Object.entries(plots)){
+   if(!list.length)continue;
+   const opts=k==='grass'?{color:'#4a5a34',side:THREE.DoubleSide}:
+     {color:k==='tree'?'#2a2420':'#66665d',map:DETAIL.map,normalMap:DETAIL.nrm};
+   const mat=nightOwn(new THREE.MeshStandardMaterial({vertexColors:true,roughness:.96,...opts}));
+   const o=new THREE.InstancedMesh(forms[k],mat,list.length);
+   o.frustumCulled=false;o.castShadow=k!=='grass';o.receiveShadow=true;
+   list.forEach((v,i)=>{o.setMatrixAt(i,v);const c=.54+(i*53%33)*.016;o.setColorAt(i,new THREE.Color(c,c*.964,c*.96))});
+   grounds.add(o);
+ }
+ // Shorten the actual instance instead of adding a second wall in front.
+ const {dx,dz}=yard;
+ for(let i=0;i<wallList.length;i++){
+   const cell=wallList[i],x=cell%W-stairs.x,z=(cell/W|0)-stairs.y;
+   const a=x*dx+z*dz,b=dx*z-dz*x;
+   if(reshape.has(cell))walls.instanceMatrix.array[i*16+5]=reshape.get(cell)/WH;
+   if(a===0&&Math.abs(b)<=width)walls.instanceMatrix.array[i*16+5]=.24/WH;
+   if(deep&&width&&a===1&&b===0)walls.setMatrixAt(i,new THREE.Matrix4().makeScale(0,0,0));
+ }
+ walls.instanceMatrix.needsUpdate=true;
+ nightBuildChapel(root,width,deep);
+}
+function nightBuildChapel(root,width,deep){
+ // Squeeze only along the depth of the blind portal if the back of the rock
+ // abuts another passage. Keep the tread leading edge on the original cell.
+ stairsObj.visible=false;
+ if(!width||!deep){nightOpenChapel(root);return;}
+ const facade=new THREE.Group(), sx=deep===1?.41:1,sz=width===1?.57:.99;
+ facade.scale.set(sx,1,sz);
+ facade.position.set(.48-55.48*sx,0,-20*sz);
+ root.add(facade);
+ const steps=new THREE.Group(), ds=[.31,.61,1][deep];
+ steps.scale.set(ds,1,1);steps.position.set(-.5-54.5*ds,0,-20);root.add(steps);
+ const tread=nightMason(steps);
+ nightChapelStair(tread);tread.finish();
+ const body=nightMason(facade);
+ nightChapelStone(body);
+ if(width===1){
+   // Keep the eye of the narrow facade circular.
+   const g=new THREE.Group();
+   g.scale.y=sz;g.position.y=(1-sz)*2.56;facade.add(g);
+   const roof=nightMason(g);nightChapelRoof(roof);roof.finish();
+ }else nightChapelRoof(body);
+ body.finish();
+}
+// A landing with a passage on its far side gets an open stone canopy.
+// The four piers stay inside the non-walkable stair tile. Both approaches
+// remain passable, and its oculus, eaves and cross retain their proportions.
+function nightOpenChapel(root){
+ const lower=nightMason(root),{box,stone}=lower;
+ const roof=new THREE.Group(),s=.49;
+ roof.position.set(-56.5*s,2.46-2.56*s,-20*s);roof.scale.setScalar(s);root.add(roof);
+ const top=nightMason(roof);nightChapelRoof(top);top.finish();
+ const sand='#a09983';
+ box(0,-1.7,0,1,.08,1,'#101019',.3);
+ for(let j=0;j<7;j++){
+    const x=-.43+j*.143,y=-.12-j*.21;
+    box(x,y-.22,0,.145,.22,.975,stone,.57*Math.pow(.68,j),0,.012);
+    box(x-.056,y-.026,0,.032,.031,.971,sand,.85*Math.pow(.64,j),0,.007);
+ }
+ for(const i of [-1,1]){
+    box(0,-1.63,.48*i,1,1.62,.038,'#383532',.4);
+    box(0,-.038,.43*i,.97,.16,.111,stone,.96,0,.011);
+    box(0,2.376,.423*i,.986,.097,.192,stone,1.22,0,.016);
+    for(const j of [-1,1]){
+       for(let k=0;k<7;k++)box(.395*i,.14+.30*k,.397*j,.138,.295,.138,sand,.93+.05*(k%3),0,.009);
+       for(const y of [.01,2.231])box(.395*i,y,.397*j,.211,.145,.211,stone,1.26,0,.018);
+       box(.395*i,2.373,.397*j,.249,.1,.252,stone,1.19,0,.016);
+    }
+    for(let k=0;k<4;k++)box(0,2.41,.522*i+.135*i*k,1.114,.061,.14,stone,.83+.062*(k%3));
+    for(let k=0;k<3;k++)box(0,2.23+k*.065,(.461+.054*k)*i,.94,.068,.142,stone,.92+.08*k);
+ }
+ lower.finish();
+}
+function nightChapelStair({box,stone}){
+ const D='#3a363c',sand='#a09983',z=20;
+ for(let i=0;i<10;i++){
+    const y=-.13-i*.19,x=54.655+i*.292;
+    box(x,y-.22,z,.296,.22,i<=3?1:1.55,stone,.32*Math.pow(.69,i),0,.014);
+    box(x-.123,y-.039,z,.065,.044,i<=3?1:1.55,sand,.67*Math.pow(.65,i),0,.008);
+ }
+ box(54.47,-.05,z,.14,.08,1.05,sand,1.04,0,.014);
+
+ for(const sign of [-1,1]){
+   const at=a=>z+sign*a;
+   box(55,-1.4,at(.532),1.045,1.42,.09,D,.7);
+   for(let j=0;j<3;j++)box(54.66+j*.34,.006,at(.53),.334,.15+j*.06,.135,sand,1.04,0,.023);
+ }
+}
+function nightChapelStone(parts){
+ const {box,ring,extrude,stone}=parts;
+ const D='#3a363c',dark='#15131d',sand='#a09983',z=20;
+ box(57.54,-2,z,.06,4.35,1.64,dark,.24);
+ box(56.56,1.96,z,2.2,.17,1.68,D,.5);
+ for(const sign of [-1,1]){
+   const at=a=>z+sign*a;
+   for(let j=0;j<7;j++){
+     let h=.334+Math.sin(j*23)*.012;
+     box(55.493,.19+j*.338,at(1.47),.038,h-.009,.9,'#666055',.69+.06*Math.sin(j*71),0,.007);
+   }
+   box(56.55,-1.9,at(1.63),2.106,4.5,1.77,'#524f49',.92);
+   for(let j=0;j<4;j++)box(55.53,.1+j*.35,at(.86),.47,.343,.315,sand,.9+j*.03,0,.019);
+   for(const [h,a,w] of [[0,.21,.56],[.196,.107,.415],[1.365,.116,.423],[1.48,.06,.52]]){
+      box(55.53,h,at(.9),.61,a,w,stone,1.21,0,.021);
+   }
+   for(let j=0;j<7;j++){
+     const ht=.35,q=j<2?.735:j<5?.58:.472;
+     box(55.56,j*ht,at(2.07),q,ht-.007,q,'#68665c',.87+.02*j,0,.023);
+   }
+   box(55.55,.66,at(2.07),.815,.115,.808,stone,.84,0,.034);
+   box(55.54,2.425,at(2.07),.639,.15,.65,stone,1.02,0,.029);
+   for(let k=0;k<2;k++){
+     const d=1.5+k*.118;
+     box(55.462,1.14,at(d),.05,.675,.084,D,.57);
+     extrude(55.426,55.55,[[at(d-.043),1.81],[at(d),1.94],[at(d+.043),1.81]],D,.42);
+   }
+ }
+ // Arch, actual open jambs, dark interior and a gable with an oculus.
+ const poly=Array.from({length:14},(_,i)=>[z+.741*Math.cos(i/13*Math.PI),1.513+.685*Math.sin(i/13*Math.PI)]);
+ for(let i=0;i<13;i++)extrude(55.49,57.58,[poly[i],[poly[i][0],2.65],[poly[i+1][0],2.65],poly[i+1]],'#54514b',.9);
+ ring(55.44,z,1.51,.729,.677,.332,9);
+}
+function nightChapelRoof({box,ring,extrude,stone,slate}){
+ const dark='#15131d',sand='#a09983',z=20;
+ box(56.57,2.56,z,2.24,.177,5.17,stone,.83,0,.031);
+ extrude(55.5,57.64,[[17.49,2.706],[20,4.75],[22.51,2.706]],'#9e998c',.97);
+ for(let sign of [1,-1]){
+   const a=z+sign*2.7;
+   extrude(55.24,57.88,[[a,2.55],[a,2.77],[20,4.96],[20,4.7]],slate,.91);
+   extrude(55.12,55.31,[[a,2.57],[a,2.69],[20,4.86],[20,4.72]],stone,1.24);
+   for(let j=1;j<=6;j++){
+     const x=j*.381,y=4.96-x*.81;
+     box(56.56,y-.015,z+sign*x,2.59,.065,.09,slate,.98);
+   }
+ }
+ const disk=Array.from({length:16},(_,i)=>[z+.382*Math.cos(i*PI/8),3.42+.382*Math.sin(i*PI/8)]);
+ extrude(55.437,55.53,disk,dark,.18);
+ ring(55.427,z,3.42,.35,.35,.125,12,false);
+ for(let i=0;i<4;i++){
+   const a=PI*i/4,bar=(x,y)=>[z+x*Math.cos(a)-y*Math.sin(a),3.42+y*Math.cos(a)+x*Math.sin(a)];
+   extrude(55.31,55.395,[bar(-.37,-.019),bar(-.37,.019),bar(.37,.019),bar(.37,-.019)],stone,.9);
+ }
+ box(55.58,4.84,20,.339,.172,.34,stone,1.12,0,.028);
+ box(55.59,4.96,20,.15,1.12,.123,sand,1.17,0,.012);
+ box(55.59,5.6,20,.146,.119,.69,sand,1.23);
+}
+
+
+// On descent the first tread faces a reachable side, not a random wall. On
+// return choose a solid wall for the ladder if possible, otherwise hang it
+// entirely above head height. Local +X is the back of the threshold.
+function nightFacing(x,z,up){
+  const origin=bfsFrom(T(S.P.x),T(S.P.z),new Int32Array(W*H));
+  let best=-Infinity,choice=[1,0];
+  for(const [dx,dz] of DIRS.slice(0,4)){
+    const a=x-dx,b=z-dz;
+    if(!walkable(a,b)||origin[b*W+a]>=9999)continue;
+    let score=-origin[b*W+a];
+    if(up){
+      if(!map[(z+dz)*W+x+dx])score+=40;
+      for(let j=2;j<=5&&walkable(x-j*dx,z-j*dz);j++)score+=22;
+    }
+    if(score>best){best=score;choice=[dx,dz];}
+  }
+  return choice;
+}
+// Four-sided lantern cage. Its light is painted on the metal and fogged by
+// the game, so it remains legible without adding a light or brightening walls.
+function nightBadge(parent,up,locked,colour){
+  const y=up?1.61:1.55;
+  const holder=new THREE.Group();parent.add(holder);
+  const a=nightMason(holder),b=nightMason(holder,false,true);
+  a.box(0,y-.022,0,.343,.412,.343,'#242329',.85,0,.02);
+  for(const h of [y-.045,y+.365])a.box(0,h,0,.415,.066,.415,'#a99773',1.04,0,.017);
+  for(const i of [-1,1])for(const j of [-1,1])a.box(.17*i,y,.17*j,.028,.37,.028,'#938069');
+  const tint=locked?'#ff7853':colour;
+  // Write each sign on the four vertical planes of the same cage.
+  function sign(poly){
+    for(const dir of [-1,1]){
+      b.face(poly.map(([u,v])=>[.177*dir,y+v,u]),tint);
+      b.face(poly.map(([u,v])=>[u,y+v,.177*dir]),tint);
+    }
+  }
+  if(locked){
+    sign([[-.109,.056],[.109,.056],[.109,.202],[-.109,.202]]);
+    for(const i of [-1,1])sign([[.082*i,.2],[.042*i,.2],[.042*i,.271],[.082*i,.271]]);
+    sign([[-.08,.27],[.08,.27],[.041,.316],[-.041,.316]]);
+  }else{
+    for(const base of [.024,.174])for(const i of [-1,1]){
+      const row=v=>up?.353-base-v:base+v;
+      sign([[0,row(0)],[.122*i,row(.087)],[.122*i,row(.15)],[0,row(.07)]]);
+    }
+  }
+  // An exposed brass inlay under the lantern remains visible in a close turn.
+  for(const i of [-1,1])for(const j of [-1,1])
+    b.face([[i*.047,y-.046,0],[i*.117,y-.046,0],[0,y-.046,j*.117],[0,y-.046,j*.047]],tint,.8);
+  a.finish();b.finish();return holder;
+}
+function nightDescent(parent,dx,dz,returning){
+  stairsObj.rotation.y=Math.atan2(dx,dz);
+  // Retire the floating blue rim, including at the inactive lower landing.
+  for(const o of stairsObj.children)if(o.geometry?.type==='RingGeometry')o.visible=false;
+  const D=S.depth;
+  const [stone,rim,signal]=({
+    2:['#66624d','#ad7b48','#edc784'],3:['#526254','#91a477','#bddd9d'],
+    4:['#7e5742','#c5906a','#f7c68c'],5:['#655f5c','#b9ac8a','#f4dfa7'],
+    6:['#414e5b','#739f9a','#9cd9ce'],7:['#423e63','#779bb1','#98dcfa'],
+    8:['#655044','#c2ac82','#ffe3aa'],9:['#443638','#9c5443','#ffa35c']
+  })[D]||['#635e57','#9f9286','#f3d9ae'];
+  const mass=nightMason(parent),{box,extrude}=mass;
+  const rock=D===4||D===7||D===9;
+  for(const s of [-1,1]){
+    for(let i=0;i<3;i++)box((i-1)*.321,.01,s*.431,.316,.094+.017*(i%2),.135,stone,1+i*.06,0,.017);
+    if(rock){
+      // A broken perimeter of three tilted facets instead of another doorway.
+      for(let j=0;j<3;j++){
+        const x=-.32+j*.31,h=(D===7?.31:.21)+.147*((j*7+(s>0?2:0))%3);
+        const z=s*.41;
+        extrude(x-.104,x+.094,[[z-.077,.1],[z+.077,.1],[z+.083,.64*h],[z+.039*s,h],[z-.064,.73*h]],j===1?rim:stone,1.14,.015);
+      }
+    }else if(D===8){
+      // A paired row of pale ribs set into an ochre ossuary sill.
+      for(let j=0;j<4;j++){
+        const z=.4*s,x=j*.226-.34,h=.36+.065*(j%3);
+        extrude(x-.032,x+.035,[[z-.05*s,.10],[z+.071*s,.10],[z+.033*s,h],[z-.056*s,h]],rim,1.25,.013);
+        box(x,h,z,.112,.081,.144,rim,1,0,.019);
+      }
+    }else{
+      const high=D===2?1.53:D===5?.78:.42;
+      const count=D===2?5:D===5?3:2;
+      for(let j=0;j<count;j++)box(.26,.061+j*high/count,.407*s,.314,high/count-.01,.18,stone,.95+.16*(j%2),0,.017);
+      for(const h of [.068,high+.032])box(.26,h,.407*s,.339,.086,.209,rim,1.13,0,.016);
+      box(-.3,.064,.412*s,.189,.218,.153,stone,1.08,0,.026);
+      box(-.3,.26,.412*s,.21,.067,.175,rim,1.1,0,.017);
+      if(D===3||D===6){
+        box(.012,.288,.413*s,.53,.049,.074,rim,1.02,0,.008);
+        for(let i=0;i<4;i++)box(-.21+i*.14,.128,.411*s,.036,.16,.036,stone,1.08);
+      }
+    }
+  }
+  if(D===2){
+    // Drain head in the cellars. Segmented lintel, iron water lips, rivets.
+    box(.223,1.61,0,.32,.294,.973,stone,1.1,0,.019);
+    for(const h of [1.57,1.893])box(.23,h,0,.394,.071,.994,rim,.95,0,.013);
+    for(const s of [-1,1]){
+      box(.04,.13,s*.398,.054,1.446,.082,'#433730');
+      for(const y of [.24,.49,.74,.99,1.24,1.49])box(.014,y,.398*s,.055,.064,.099,rim,1.4,0,.008);
+    }
+    for(let j=-2;j<=2;j++)box(.042,1.662,j*.179,.105,.174,.167,rim,.87+j*.062,0,.025);
+  }
+  mass.finish();
+  if(returning)return;
+  const hanger=nightMason(parent);
+  hanger.box(0,1.96,0,.051,.445,.051,rim);
+  hanger.box(0,2.29,0,.245,.11,.245,stone,1.1,0,.022);
+  hanger.finish();
+  nightExitVisual.down=nightBadge(parent,false,false,signal);
+  if(!nightBlocked())return;
+  nightExitVisual.down.visible=false;
+  nightExitVisual.lock=nightBadge(parent,false,true,signal);
+  const grid=nightExitVisual.grid=new THREE.Group();parent.add(grid);
+  const g=nightMason(grid);
+  for(let j=-3;j<=3;j++){
+    const z=j*.131;
+    g.box(-.135,.12,z,.051,1.431,.048,'#51453b',1.17,0,.008);
+    g.box(-.135,.13,z,.687,.047,.045,'#4e473e',1.1);
+  }
+  for(const h of [.12,.72,1.44])g.box(-.145,h,0,.079,.084,.945,rim,.96,0,.014);
+  for(const s of [-1,1])g.box(-.159,.117,.441*s,.073,1.398,.064,stone,1.07);
+  g.box(-.178,.599,0,.085,.25,.24,'#8e6040',1.06,0,.02);
+  g.box(-.225,.667,0,.013,.105,.058,'#211613',.67);
+  g.finish();
+}
+function nightAscent(point){
+  const {x,y:z}=point;
+  const [dx,dz]=nightFacing(x,z,true),root=nightFrame(levelGroup,x,z,dx,dz);
+  const outdoor=S.depth===1;
+  const metal=outdoor?'#96774e':'#758c91', stone=outdoor?'#786c59':'#697075';
+  const base=nightMason(root),ink=nightMason(root,false,true),{box}=base;
+  const glow=outdoor?'#ffd482':'#a2e3ed';
+  const support=outdoor || !map[(z+dz)*W+x+dx];
+  if(outdoor){
+    // The cemetery ends in an open, flat-topped gate. There is only one chapel.
+    for(const s of [-1,1]){
+      for(let j=0;j<6;j++)box(.358,j*.39,.419*s,.228,.382,.161,stone,.9+.07*(j%3),0,.021);
+      for(const h of [.02,.34,1.98,2.34])box(.362,h,.419*s,.255,.112,.181,metal,1.2,0,.019);
+      box(.34,2.45,.419*s,.151,.22,.123,stone,1.21,0,.019);
+      ink.box(.28,2.485,.419*s,.132,.179,.093,glow,.84);
+    }
+    box(.32,2.235,0,.283,.143,.99,stone,1.09,0,.026);
+    box(.132,2.235,0,.343,.081,.077,metal,1.1);
+  }else{
+    // Open only the ceiling instance above the goal. The ascent occupies no
+    // floor volume. A floor with no adjacent wall gets a short suspended ladder.
+    const k=floorList.indexOf(z*W+x);
+    if(k>=0){ceils.setMatrixAt(k,new THREE.Matrix4().makeScale(0,0,0));ceils.instanceMatrix.needsUpdate=true;}
+    box(0,3.54,0,1,.04,1,'#101117',.26);
+    for(const s of [-1,1]){
+      box(.483*s,WH,0,.043,1.17,1,stone,.72);
+      box(0,WH,.48*s,1,1.17,.041,stone,.63);
+      box(.453*s,2.287,0,.102,.127,1,metal,1.04,0,.014);
+      box(0,2.281,.453*s,1,.137,.091,metal,.99,0,.014);
+      box(.421,support?.03:1.53,.272*s,.065,support?3.48:1.98,.067,metal,1.07,0,.013);
+    }
+    for(let i=support?0:5;i<12;i++)box(.412,.206+i*.277,0,.07,.057,.581,metal,.98,0,.009);
+    box(0,2.27,0,.067,.076,.95,metal,1.1);
+  }
+  box(0,2.00,0,.048,.31,.048,metal);
+  for(const sign of [-1,1]){
+    box(.44*sign,0,0,.078,.063,.94,stone,1.13,0,.012);
+    box(0,0,.44*sign,.961,.06,.073,stone,1.06,0,.013);
+    ink.box(.435*sign,.064,0,.016,.009,.578,glow,.68);
+    ink.box(0,.061,.436*sign,.579,.009,.018,glow,.68);
+  }
+  for(let i=0;i<3;i++)box(-.249+.242*i,.006,0,.227,.029+i*.017,.732,stone,.97+i*.102,0,.009);
+  base.finish();ink.finish();nightBadge(root,true,false,glow);
+}
+function nightBuildExit(){
+  if(!S||S.hub||!nightEnabled())return;
+  const returning=nightIsReturning();
+  nightExitVisual={owned:[]};
+  if(stairs&&stairsObj){
+    const y=S.depth===1&&S.nightYard;
+    const [dx,dz]=y?[y.dx,y.dz]:nightFacing(stairs.x,stairs.y,false);
+    const root=nightFrame(levelGroup,stairs.x,stairs.y,dx,dz);
+    if(y)nightBuildYard(root,y);
+    else if(S.depth===1)nightBuildChapel(root,0,0);
+    else nightDescent(root,dx,dz,returning);
+  }
+  if(returning){const p=nightReturnPoint();if(p)nightAscent(p);}
+  renderer.shadowMap.needsUpdate=true;
+}
+function nightUpdateExit(dt){
+  const v=nightExitVisual;
+  if(!v||!v.grid||!v.grid.visible||nightBlocked())return;
+  // Lift only the gate's mesh. The rules for taking the stairs belong to interact().
+  v.lock.visible=false;v.down.visible=true;
+  v.grid.position.y+=dt*3.1;
+  if(v.grid.position.y>=2.31)v.grid.visible=false;
+  renderer.shadowMap.needsUpdate=true;
 }
 
 
