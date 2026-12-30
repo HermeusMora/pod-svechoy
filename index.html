@@ -1497,7 +1497,7 @@ const W = 60, H = 36, MAXD = 10;
 const DIRS = [[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]];
 const DIR8 = [[0,-1],[1,-1],[1,0],[1,1],[0,1],[-1,1],[-1,0],[-1,-1]];
 const WH = 2.4, EYE = 1.1, PR = 0.25;
-const store = { get(k,d){ try{ const v=localStorage.getItem("return01:"+k); return v===null?d:v; }catch(e){ return d; } }, set(k,v){ try{ localStorage.setItem("return01:"+k,v); }catch(e){} }, del(k){ try{ localStorage.removeItem("return01:"+k); }catch(e){} } };
+const store = { get(k,d){ try{ let v=localStorage.getItem("vault01:"+k); if(v===null){v=localStorage.getItem("return01:"+k); if(v!==null)try{localStorage.setItem("vault01:"+k,v)}catch(e){}} return v===null||v==="~"?d:v; }catch(e){ return d; } }, set(k,v){ try{ localStorage.setItem("vault01:"+k,v); }catch(e){} }, del(k){ try{ localStorage.setItem("vault01:"+k,"~"); }catch(e){} } };
 const isTouch = window.matchMedia('(pointer:coarse)').matches;
 
 /* ================= RNG ================= */
@@ -2442,8 +2442,9 @@ function nextLevel(){
   S.theme = THEMES[S.depth-1];
   const cave = !!S.theme.cave;
   // the lair: the Keeper waits in an arena of his own at the edge of the floor, behind a single gate
-  const arena = S.depth === MAXD && !cave ? {w:13, h:9, x:W-13-2, y:ri(3, H-9-3)} : null;
-  const rooms = cave ? (genCave(), null) : genRooms(arena);
+  S.arch=nightEnabled()?roadPlan(S.depth):null;
+  const arena = S.depth === MAXD && !cave ? {w:13, h:9, x:W-13-2, y:S.arch?14:ri(3, H-9-3)} : null;
+  const rooms = S.arch ? (cave?null:S.arch.rooms) : cave ? (genCave(), null) : genRooms(arena);
   const inArena = s => arena && s%W >= arena.x && s%W < arena.x+arena.w && ((s/W)|0) >= arena.y && ((s/W)|0) < arena.y+arena.h;
   if(arena){
     carveRect(arena.x, arena.y, arena.w, arena.h);
@@ -2452,9 +2453,10 @@ function nextLevel(){
     connect(near, porch, 1); map[arena.gy*W + arena.gx] = 1;   // one tile wide: a wider corridor would cut into the arena beside its gate
   }
   let cells = floorCells();
-  const s0 = pick(cells.filter(s => !inArena(s))); S.P.x = s0%W; S.P.z = (s0/W)|0;
+  const s0 = S.arch ? S.arch.start[1]*W+S.arch.start[0] : pick(cells.filter(s => !inArena(s))); S.P.x = s0%W; S.P.z = (s0/W)|0;
   const d0 = bfsFrom(S.P.x, S.P.z, new Int32Array(W*H));
   let far = s0; for(const c of cells) if(d0[c]!==9999 && d0[c]>d0[far]) far=c;
+  if(S.arch && S.arch.end && S.depth<MAXD)far=S.arch.end[1]*W+S.arch.end[0];
   const fx = far%W, fy = (far/W)|0;
   if(S.depth < MAXD) stairs = {x:fx, y:fy};
   cells = floorCells();
@@ -2462,6 +2464,12 @@ function nextLevel(){
   let bestF=0, bestLen=-1;
   for(let f=0; f<8; f+=2){ let l=0; while(l<12 && walkable(S.P.x+DIR8[f][0]*(l+1), S.P.z+DIR8[f][1]*(l+1))) l++; if(l>bestLen){bestLen=l;bestF=f;} }
   S.P.yaw = Math.atan2(-DIR8[bestF][0], -DIR8[bestF][1]); S.P.pitch = 0;
+  if(S.arch&&stairs){
+    for(const [x,z] of DIRS.slice(0,4)){
+      const n=(stairs.y+z)*W+stairs.x+x;
+      if(map[n])S.reserved.add(n);
+    }
+  }
   // merchant on every third floor
   if(S.depth % 3 === 0){
     const mids = cells.filter(c => d0[c]>8 && d0[c]<d0[far]*0.7 && DIRS.every(([dx,dy])=>map[c+dy*W+dx]===1));
@@ -2499,7 +2507,7 @@ function nextLevel(){
     const base = c => d0[c]>7 && d0[c]!==9999 && d0[c]<d0[far]*.9 && !S.reserved.has(c) && !isStairs(c%W,(c/W)|0)
       && !(S.merchant && hyp(S.merchant.x-c%W, S.merchant.z-((c/W)|0))<3);
     const cornerOf = (r, c) => { const x=c%W, y=(c/W)|0; return (x===r.x || x===r.x+r.w-1) && (y===r.y || y===r.y+r.h-1); };
-    const corners = near => rooms ? cells.filter(c => near(c) && walls(c)==='corner' && rooms.some(r => r.w>=3 && r.h>=3 && !(S.treasury && S.treasury.r===r) && cornerOf(r, c))) : [];
+    const corners = near => rooms ? cells.filter(c => near(c) && walls(c)==='corner' && rooms.some(r => r.w>=3 && r.h>=3 && !(S.treasury && S.treasury.r===r) && !r.nave && cornerOf(r, c))) : [];
     let inRoom = corners(base);
     if(!inRoom.length) inRoom = corners(c => d0[c]>3 && d0[c]!==9999 && !S.reserved.has(c) && !isStairs(c%W,(c/W)|0));   // any room corner rather than none
     const ends = rooms ? [] : cells.filter(c => base(c) && walls(c)==='end');
@@ -2508,6 +2516,8 @@ function nextLevel(){
   }
   // the special rooms of the floor (rooms.js); a torture chamber may be where the prisoner sits
   planSpecial(rooms, fx, fy);
+  roadSeatChapel();
+  const sceneSeats=S.arch?roadSceneSeats():null;
   const jr = S.special.find(s => s.jail);
   // the jail: a caged prisoner, guarded by jailers who carry the key
   if(S.depth === S.prisonDepth || jr){
@@ -2557,7 +2567,7 @@ function nextLevel(){
   }
   // champion of the floor with a couple of followers
   if(S.depth>=2 && S.depth<MAXD){
-    const open = cells.filter(c=>d0[c]>Math.max(12,d0[far]*.45) && !S.reserved.has(c) && !isStairs(c%W,(c/W)|0) && DIRS.filter(([dx,dy])=>map[c+dy*W+dx]===1).length>=7);
+    const open = cells.filter(c=>d0[c]>Math.max(12,d0[far]*.45) && (!S.arch||!occupied(c%W,(c/W)|0)) && !S.reserved.has(c) && !isStairs(c%W,(c/W)|0) && DIRS.filter(([dx,dy])=>map[c+dy*W+dx]===1).length>=7);
     if(open.length){ const c=pick(open), x=c%W, y=(c/W)|0, base=pick(pool.filter(t=>t.model!=='bat' && t.model!=='crow')) || pick(pool);
       const mini = makeMini(base, x, y); mini.home = [x, y]; monsters.push(mini);
       for(let i=0;i<2;i++){ const nb=DIRS.map(([dx,dy])=>[x+dx*2,y+dy*2]).filter(([a,b])=>walkable(a,b) && !occupied(a,b)); if(nb.length){ const [a,b]=nb[Math.floor(R()*nb.length)]; monsters.push(makeMonster(pick(pool),a,b)); } } }
@@ -2568,7 +2578,7 @@ function nextLevel(){
   for(let i=0;i<nT;i++){ const c=freeCell(cells,d0,5); if(!c) continue;
     if(monsters.some(m => m.home && hyp(m.home[0]-c.x, m.home[1]-c.y) < 1.8)) continue;   // not at the feet of those who guard their place
     let kind=pick(tk), wx=0, wy=0;
-    if(kind==='darts'){ const ws=[[1,0],[-1,0],[0,1],[0,-1]].filter(([dx,dy])=>map[(c.y+dy)*W+c.x+dx]===0); if(!ws.length) kind='spikes'; else [wx,wy]=ws[Math.floor(R()*ws.length)]; }
+    if(kind==='darts'){ const ws=[[1,0],[-1,0],[0,1],[0,-1]].filter(([dx,dy])=>map[(c.y+dy)*W+c.x+dx]===0 && !roadSoftWall((c.y+dy)*W+c.x+dx)); if(!ws.length) kind='spikes'; else [wx,wy]=ws[Math.floor(R()*ws.length)]; }
     S.traps.push({kind, x:c.x, z:c.y, wx, wy, st:'idle', t:0, ph:R()*4, found:false, tick:0}); S.reserved.add(c.y*W+c.x); }
   // vault contents: rich, but only one truly valuable thing
   if(S.treasury){
@@ -2607,10 +2617,12 @@ function nextLevel(){
   if(S.depth>=2) for(let i=ri(1,2);i>0;i--){ const c=freeCell(cells,d0,4); if(c) chests.push({x:c.x, z:c.y, mimic: S.depth>=3 && chance(.25)}); }
   // Nikita the rooster wanders one of the floors
   if(S.depth === S.nikitaDepth && !S.nikita){ const c=freeCell(cells,d0,7); if(c) S.rooster = {x:c.x, z:c.y, yaw:R()*6, t:0, wx:0, wz:0, peck:0, id:.37}; }
+  if(S.arch&&S.rooster)S.reserved.add(nightIndex(S.rooster));
   // furniture and clutter of the floor
   placeProps(rooms, cells, d0);
-  placeSpecial();
+  placeSpecial(sceneSeats);
   propsKeepReach();
+  if(S.arch)roadMaskFixtures(0);
   // hazards: puddles of various kinds
   const nh = 4 + Math.floor(S.depth*0.8);
   for(let i=0;i<nh;i++){
@@ -2619,6 +2631,7 @@ function nextLevel(){
     hazards.push({kind, x:c.x+(R()-.5)*.4, z:c.y+(R()-.5)*.4, r});
   }
   if(nightEnabled()) S.nightYard = S.depth===1 ? nightPrepareYard() : null;
+  if(S.arch)roadOrient();
   if(S.depth===1 && !S.cycle) log('Погост у старой часовни. Под ней начинаются катакомбы, а на десятой глубине лежит амулет.', 'gold');
   else if(S.depth===MAXD) log(S.arena ? 'Десятая глубина. Где-то здесь решётка логова, а за ней ждёт Хранитель.' : 'Десятая глубина. Здесь кто-то ждёт вас.', 'hurt');
   else log(`Глубина ${S.depth}: ${S.theme.name.toLowerCase()}. ${S.theme.sub}.`);
@@ -2649,7 +2662,7 @@ function nextLevel(){
 
 /* ================= FOV ================= */
 const MULT=[[1,0,0,-1,-1,0,0,1],[0,1,-1,0,0,-1,1,0],[0,1,1,0,0,-1,-1,0],[1,0,0,1,-1,0,0,-1]];
-const opaque = (x,y) => !inB(x,y) || map[y*W+x]===0;
+const opaque = (x,y) => !inB(x,y) || (map[y*W+x]===0 && !roadGap(y*W+x));
 let _fx=0, _fz=0;
 function setVis(x,y){ if(inB(x,y)){ vis[y*W+x]=1; const dx=x-_fx, dy=y-_fz; if(dx*dx+dy*dy<=30) explored[y*W+x]=1; } }
 function castLight(cx,cy,row,start,end,radius,xx,xy,yx,yy){
@@ -3064,7 +3077,11 @@ function updateArena(dt){
     boss.awake = true; boss.tgt = P; boss.lastSeen = S.time; monVoice(boss, 'notice');
     SFX.p.snap(); shake = Math.max(shake, .35); log('За спиной с грохотом падает решётка. Хранитель поднимается вам навстречу.', 'hurt');
     // a companion left outside is pulled in after you (the gate would cut them off for good)
-    const C = compAlive(); if(C && !inRect(A, C.x, C.z)){ const [x, z] = besideCell(P.x, P.z); C.x = x; C.z = z; }
+    const C = compAlive(); if(C && !inRect(A, C.x, C.z)){ if(S.arch){
+        const spot=DIRS.map(([dx,dz])=>[T(P.x)+dx,T(P.z)+dz]).find(([x,z])=>
+          inRect(A,x,z)&&walkable(x,z)&&!monsters.some(m=>hyp(m.x-x,m.z-z)<.9));
+        [C.x,C.z]=spot||[P.x,P.z];
+      }else{const [x,z]=besideCell(P.x,P.z);C.x=x;C.z=z;} }
   }
   if(!A.shut || !boss) return;
   // now and then his servants crawl out of the cracks in the floor: never more than three at once
@@ -3151,7 +3168,7 @@ function updateProjectiles(dt){
   for(const p of projectiles.slice()){
     p.x += p.vx*dt; p.z += p.vz*dt; p.y += p.vy*dt; p.life -= dt;
     let dead = p.life<=0;
-    if(!dead && solidTile(T(p.x),T(p.z)) && !isStairs(T(p.x),T(p.z)) && !cageAt(T(p.x),T(p.z))){ dead=true; SFX.p.impact(p); }
+    if(!dead && solidTile(T(p.x),T(p.z)) && !roadGap(T(p.z)*W+T(p.x)) && !isStairs(T(p.x),T(p.z)) && !cageAt(T(p.x),T(p.z))){ dead=true; SFX.p.impact(p); }
     if(!dead && p.owner && (p.owner.trap || p.owner.ally)){
       for(const m of monsters) if((p.owner.ally || !trapProof(m)) && hyp(m.x-p.x,m.z-p.z)<m.r+.12){ dead=true;
         const dmg = p.owner.ally ? Math.max(1, Math.round(mitigate(p.owner.atk*(.7+rnd()*.3), m.def))) : p.owner.atk;
@@ -4330,7 +4347,7 @@ function planSpecial(rooms, fx, fy){
   // the caves have no rooms: only a grave, in a nook by a wall
   if(!rooms){ if(META.grave && META.grave.depth === S.depth && !S.cycle) S.special.push({kind:'crypt', r:null}); return; }
   const sx = T(S.P.x), sz = T(S.P.z);
-  const cand = rooms.filter(r => r.w >= 4 && r.h >= 3 && r.w*r.h >= 14 && !(S.treasury && S.treasury.r === r) && !inRoom(r, sx, sz) && !inRoom(r, fx, fy)
+  const cand = rooms.filter(r => !(S.arch&&r.pillars) && r.w >= 4 && r.h >= 3 && r.w*r.h >= 14 && !(S.treasury && S.treasury.r === r) && !inRoom(r, sx, sz) && !inRoom(r, fx, fy)
     && !(S.merchant && inRoom(r, S.merchant.x, S.merchant.z)) && !(S.altar && inRoom(r, S.altar.x, S.altar.z))).sort(() => R() - .5);
   const kinds = ['library', 'chapel', 'torture'].sort(() => R() - .5);
   if(META.grave && META.grave.depth === S.depth && !S.cycle) kinds.unshift('crypt');
@@ -4359,42 +4376,90 @@ function freeIn(r, m = 0){
 }
 const lastProp = () => S.props[S.props.length - 1];
 // furnish the special rooms (after the ordinary props, which leave these rooms alone)
-function placeSpecial(){
-  for(const sp of S.special || []) FURNISH[sp.kind](sp);
+function roadSceneSeats(){
+  const seats=new Map();
+  for(const sp of S.special){
+    const r=sp.r;if(!r||r.nave)continue;
+    let best=null,score=-Infinity;
+    for(let y=r.y;y<r.y+r.h;y++)for(let x=r.x;x<r.x+r.w;x++){
+      for(const [dx,dy] of DIRS.slice(0,4)){
+        const wall=(y+dy)*W+x+dx;
+        if(map[wall]||roadSoftWall(wall))continue;
+        const line=[0,1,2].map(n=>(y-dy*n)*W+x-dx*n);
+        if(!line.every(i=>inRoom(r,i%W,(i/W)|0)&&map[i]&&!occupied(i%W,(i/W)|0)))continue;
+        const door=DIRS.some(([u,v])=>map[(y+v)*W+x+u]&&!inRoom(r,x+u,y+v));
+        if(door)continue;
+        const length=dy?r.h:r.w, offset=dy?x-r.x-(r.w-1)/2:y-r.y-(r.h-1)/2;
+        const value=length-2*Math.abs(offset);
+        if(value>score){score=value;best={x,y,dx,dy,ry:Math.atan2(-dx,-dy),line};}
+      }
+    }
+    if(!best)continue;
+    seats.set(sp,best);
+    for(const i of best.line)S.reserved.add(i);
+  }
+  return seats;
+}
+function roadLectern(sp,seat){
+  const r=sp.r,candidates=[];
+  if(seat)candidates.push(...seat.line.slice(0,2).reverse());
+  for(let y=r.y;y<r.y+r.h;y++)for(let x=r.x;x<r.x+r.w;x++)candidates.push(y*W+x);
+  for(const c of candidates){
+    const x=c%W,y=(c/W)|0;
+    if(!propTools.put('lectern',x,y,seat?.ry||0,0,0))continue;
+    sp.act={x,z:y,what:'read',used:false,roll:R()};
+    return;
+  }
+}
+function placeSpecial(seats){
+  roadFurnishChapel();
+  for(const sp of S.special||[]){
+    const s=seats?.get(sp);
+    if(s)for(const i of s.line)S.reserved.delete(i);
+    FURNISH[sp.kind](sp,s);
+  }
 }
 const FURNISH = {
-  library(sp){
+  library(sp,seat){
+    if(S.arch)roadLectern(sp,seat);
     const r = sp.r; let n = Math.min(6, 2 + ((r.w*r.h) >> 3));
     for(const s of roomSpots(r)){ if(n <= 0) break; if(propTools.put('bookcase', s.x, s.y, s.ry, s.dx*.28, s.dy*.28)) n--; }
-    const c = freeIn(r, 1) || freeIn(r); if(c && propTools.put('lectern', c[0], c[1], R()*6, 0, 0)){ const p = lastProp(); sp.act = {x:p.x, z:p.z, what:'read', used:false, roll:R()}; }
+    const c = !sp.act && (freeIn(r, 1) || freeIn(r)); if(c && propTools.put('lectern', c[0], c[1], R()*6, 0, 0)){ const p = lastProp(); sp.act = {x:p.x, z:p.z, what:'read', used:false, roll:R()}; }
     const k = freeIn(r); if(k) propTools.put('candelabra', k[0], k[1], 0, 0, 0);
     // the note of the floor lies here, among the books (one is written here if the floor had none)
     const t = freeIn(r), old = items.find(i => i.kind === 'note');
     if(t && old){ old.x = t[0]; old.z = t[1]; } else if(t && R() < .5){ const note = pickNote(); if(note) items.push({kind:'note', name:'Записка', note:note.id, x:t[0], z:t[1]}); }
   },
-  chapel(sp){
+  chapel(sp,seat){
     const r = sp.r, depthOf = s => { let d = 0, x = s.x, y = s.y; while(inRoom(r, x, y) && map[y*W+x] === 1){ d++; x -= s.dx; y -= s.dy; } return d; };
     // the altar at the wall with the most room in front of it, near the middle of that wall
     const spots = roomSpots(r).map(s => ({...s, d:depthOf(s), mid:Math.abs(s.dx ? s.y - (r.y + (r.h-1)/2) : s.x - (r.x + (r.w-1)/2))})).sort((a, b) => b.d - a.d || a.mid - b.mid);
+    if(r.nave)spots.unshift({x:39,y:17,dx:1,dy:0,ry:-PI/2,d:19});
+    if(seat)spots.unshift({...seat,d:depthOf(seat)});
     for(const s of spots){ if(!propTools.put('altarTable', s.x, s.y, s.ry, s.dx*.18, s.dy*.18)) continue;
-      const p = lastProp(); p.ry = s.ry; sp.act = {x:s.x - s.dx*.6, z:s.y - s.dy*.6, what:'pray', used:false};
+      const p = lastProp(); p.ry = s.ry; if(!sp.stoneOnly)sp.act = {x:s.x - s.dx*.6, z:s.y - s.dy*.6, what:'pray', used:false};
       const px = s.dy ? 1 : 0, py = s.dx ? 1 : 0;   // along the wall
       for(const j of [-1, 1]) if(inRoom(r, s.x + px*j, s.y + py*j)) propTools.put('candelabra', s.x + px*j, s.y + py*j, 0, s.dx*.2, s.dy*.2);
       // pews in rows before the altar, an aisle down the middle, all facing it
       for(let k = 2; k < s.d - 0; k += 1) for(const j of [-2, -1, 1, 2]){ const x = s.x - s.dx*k + px*j, y = s.y - s.dy*k + py*j;
-        if(inRoom(r, x, y) && k % 2 === 0) propTools.put('pew', x, y, Math.atan2(s.dx, s.dy), 0, 0); }
+        if(inRoom(r, x, y) && k % 2 === 0 && (!r.nave||[4,6,12,14,16].includes(k))) propTools.put('pew', x, y, Math.atan2(s.dx, s.dy), 0, 0); }
       for(const p2 of S.props) if(p2.t === 'pew' && inRoom(r, T(p2.x), T(p2.z))) p2.ry = Math.atan2(s.dx, s.dy);
+      if(sp.stoneOnly)break;
       // a hooded stone saint by another wall: it turns to you whenever you are not looking at it
       for(const q of roomSpots(r)) if(hyp(q.x - s.x, q.y - s.y) >= 2.5 && propTools.put('statue', q.x, q.y, q.ry, q.dx*.15, q.dy*.15)){
         const p3 = lastProp(); sp.statue = {x:p3.x, z:p3.z, yaw:q.ry, home:q.ry, seen:false}; break; }
       break; }
   },
-  torture(sp){
+  torture(sp,seat){
     const r = sp.r, spots = roomSpots(r);
-    const s1 = spots.shift(); if(s1) propTools.put('stocks', s1.x, s1.y, s1.ry, s1.dx*.25, s1.dy*.25);
+    const s1=seat?spots.find(q=>!seat.line.includes(q.y*W+q.x)):spots.shift();
+    if(seat)spots.unshift(seat);
+    if(s1) propTools.put('stocks', s1.x, s1.y, s1.ry, s1.dx*.25, s1.dy*.25);
     // an iron maiden by a wall, standing open: step in front of it and it slams shut
-    for(const q of spots) if(propTools.put('maiden', q.x, q.y, q.ry, q.dx*.2, q.dy*.2)){ const p = lastProp(); p.ry = q.ry;
-      sp.maiden = {x:p.x, z:p.z, ry:q.ry, fx:q.x - q.dx, fz:q.y - q.dy, st:'open', t:0, door:1}; spots.splice(spots.indexOf(q), 1); break; }
+    for(const q of spots) if((!S.arch||walkable(q.x-q.dx,q.y-q.dy))&&propTools.put('maiden', q.x, q.y, q.ry, q.dx*.2, q.dy*.2)){ const p = lastProp(); p.ry = q.ry;
+      sp.maiden = {x:p.x, z:p.z, ry:q.ry, fx:q.x - q.dx, fz:q.y - q.dy, st:'open', t:0, door:1};
+      if(S.arch)S.reserved.add(sp.maiden.fz*W+sp.maiden.fx);
+      spots.splice(spots.indexOf(q), 1); break; }
     const c = freeIn(r, 1) || freeIn(r); if(c && propTools.put('rack', c[0], c[1], (R() < .5 ? 0 : PI/2), 0, 0)) sp.focus = {x:c[0], z:c[1]};
     const b = freeIn(r); if(b) propTools.put('brazier', b[0], b[1], 0, 0, 0);
     for(let i = 0; i < 2; i++){ const t = freeIn(r); if(t) S.props.push({t:'chain', x:t[0] + (R()-.5)*.4, z:t[1] + (R()-.5)*.4, ry:R()*6}); }
@@ -4407,10 +4472,11 @@ const FURNISH = {
     for(let i = 0; i < 2; i++){ const t = freeIn(r); if(!t) break; S.traps.push({kind:R() < .5 || S.depth < 4 ? 'spikes' : 'fire', x:t[0], z:t[1], wx:0, wy:0, st:'idle', t:0, ph:R()*4, found:false, tick:0}); S.reserved.add(t[1]*W+t[0]); }
     dangerDirty = true;
   },
-  crypt(sp){
+  crypt(sp,seat){
     const r = sp.r, g = META.grave; if(!g) return;
     const inside = (x, y) => r ? inRoom(r, x, y) : map[y*W+x] === 1;
-    for(const s of r ? roomSpots(r) : caveSpots()){ if(!propTools.put('gcoffin', s.x, s.y, s.ry, s.dx*.4, s.dy*.4)) continue;
+    const spots=r?roomSpots(r):caveSpots();if(seat)spots.unshift(seat);
+    for(const s of spots){ if(!propTools.put('gcoffin', s.x, s.y, s.ry, s.dx*.4, s.dy*.4)) continue;
       const p = lastProp(); sp.act = {x:p.x, z:p.z, what:'grave', used:false};
       const px = s.dy ? 1 : 0, py = s.dx ? 1 : 0;
       for(const j of [-1, 1]) if(inside(s.x + px*j, s.y + py*j) && propTools.put(pick(['gstone1', 'gstone4', 'gstone7']), s.x + px*j, s.y + py*j, s.ry, s.dx*.3, s.dy*.3)) break;
@@ -4432,7 +4498,7 @@ function specialAct(sp){
   if(a.what === 'read'){
     // a lost skill, two scrolls between the pages, or a chronicle with the plan of the floor (the roll is made with the floor, not now)
     if(a.roll < .35){ S.picks++; log('На пюпитре — трактат о забытом приёме. Вы выносите из него новое умение.', 'gold'); SFX.p.skill(); }
-    else if(a.roll < .75){ for(let i = 0; i < 2; i++) dropUse(pick(['bolt', 'fire', 'sight']), a.x + (i ? .3 : -.3), a.z + .3); log('Между страниц заложены два свитка.', 'gold'); SFX.p.page(); }
+    else if(a.roll < .75){ for(let i = 0; i < 2; i++) dropUse(pick(['bolt', 'fire', 'sight']), S.arch?P.x:a.x + (i ? .3 : -.3), S.arch?P.z:a.z + .3); log('Между страниц заложены два свитка.', 'gold'); SFX.p.page(); }
     else { revealMap(); log('Это хроника катакомб. На полях кто-то начертил план этажа.', 'gold'); SFX.p.page(); }
   } else if(a.what === 'pray'){
     const h = Math.round(P.maxhp*.4); P.hp = Math.min(P.maxhp, P.hp + h); P.st = {}; (S.buf || (S.buf = {})).bless = floorKey();
@@ -4443,7 +4509,7 @@ function specialAct(sp){
     if(it && it.kind === 'ring') dropGear('ring', a.x, a.z, {ring:it.ring});
     else if(it && it.kind === 'neck') dropGear('neck', a.x, a.z, {neck:it.neck});
     else if(it && it.kind === 'relic' && !hasRel(it.id)) dropGear('relic', a.x, a.z, {relic:it.id});
-    if(g.gold) spawnGold(a.x, a.z, g.gold);
+    if(g.gold) spawnGold(S.arch?P.x:a.x, S.arch?P.z:a.z, g.gold);
     META.grave = null; saveMeta();
   }
   dirty = true;
@@ -4460,9 +4526,9 @@ function graveOf(){
 function placeSecret(d0){
   S.secret = null;
   if(S.theme.outdoor || S.depth >= MAXD) return;
-  const O = [[1,0],[-1,0],[0,1],[0,-1]], rock = (x, y) => x >= 1 && y >= 1 && x < W-1 && y < H-1 && map[y*W+x] === 0;
+  const O = [[1,0],[-1,0],[0,1],[0,-1]], rock = (x, y) => x >= 1 && y >= 1 && x < W-1 && y < H-1 && map[y*W+x] === 0 && !roadSoftWall(y*W+x);
   const walls = [];
-  for(let y = 2; y < H-2; y++) for(let x = 2; x < W-2; x++){ if(map[y*W+x] !== 0) continue;
+  for(let y = 2; y < H-2; y++) for(let x = 2; x < W-2; x++){ if(map[y*W+x] !== 0 || roadSoftWall(y*W+x)) continue;
     const fl = O.filter(([dx, dy]) => map[(y+dy)*W+x+dx] === 1); if(fl.length !== 1) continue;
     const [fdx, fdy] = fl[0], f = (y+fdy)*W + x+fdx;
     if(d0[f] === 9999 || d0[f] < 6 || S.reserved.has(f) || isStairs(x+fdx, y+fdy) || S.gates.has(f)) continue;
@@ -4473,12 +4539,13 @@ function placeSecret(d0){
     const cells = []; for(let k = 1; k <= deep; k++) for(const j of wide) cells.push([x + bx*k + px*j, y + by*k + py*j]);
     const mine = (a, b) => cells.some(([u, v]) => u === a && v === b);
     // the chamber and a rim of rock round it: it must not touch any other passage
-    let ok = true;
+    let ok = cells.every(([a,b])=>rock(a,b));
     for(const [u, v] of cells){ for(let j = -1; j <= 1 && ok; j++) for(let i = -1; i <= 1 && ok; i++){ const a = u+i, b = v+j; if(mine(a, b) || (a === x && b === y)) continue; if(!rock(a, b)) ok = false; } if(!ok) break; }
     if(!ok) continue;
     for(const [u, v] of cells){ map[v*W+u] = 1; S.reserved.add(v*W+u); }
     S.reserved.add(y*W+x);
     S.secret = {x, y, fx:x+fdx, fy:y+fdy, open:false};
+    if(S.arch)S.reserved.add((y+fdy)*W+x+fdx);
     chests.push({x:x + bx*deep, z:y + by*deep, cache:true});   // at the far end; its gold is inside
     return;
   }
@@ -7079,7 +7146,7 @@ const _bm=new THREE.Matrix4(), _bc=new THREE.Color();
 function addBlood(x,z,r,color,rot){
   if(!bloodInst) return;
   const i = bloodN++ % BLOOD_CAP;
-  _bm.makeRotationY(rot ?? Math.random()*6); _bm.scale(new THREE.Vector3(r, 1, r*(.7+Math.random()*.3))); _bm.setPosition(x, .006 + (i%7)*.0004, z);
+  _bm.makeRotationY(rot ?? Math.random()*6); _bm.scale(new THREE.Vector3(r, 1, r*(.7+Math.random()*.3))); _bm.setPosition(x, roadStand(x,z) + .006 + (i%7)*.0004, z);
   bloodInst.setMatrixAt(i,_bm); bloodInst.setColorAt(i,_bc.set(color));
   bloodInst.instanceMatrix.needsUpdate = true; bloodInst.instanceColor.needsUpdate = true;
 }
@@ -7103,7 +7170,7 @@ function buildEnv(){
   const t=S.theme, cave = !S.hub && !!t.cave, rr = mulberry32(hashStr(S.seed+'env'+S.cycle+'#'+S.depth));
   const m=new THREE.Matrix4(), q=new THREE.Quaternion(), e=new THREE.Euler(), p=new THREE.Vector3(), sc=new THREE.Vector3(), c=new THREE.Color();
   const put=(inst,i,x,y,z,ry,sx=1,sy=1,sz=1,rx=0,rz=0)=>{ e.set(rx,ry,rz); q.setFromEuler(e); p.set(x,y,z); sc.set(sx,sy,sz); m.compose(p,q,sc); inst.setMatrixAt(i,m); };
-  const faces=[]; for(const s of wallList){ const x=s%W, y=(s/W)|0; for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){ const nx=x+dx, ny=y+dy; if(inB(nx,ny) && map[ny*W+nx]===1 && !isStairs(nx,ny)) faces.push([x,y,dx,dy]); } }
+  const faces=[]; for(const s of wallList){ if(vault?.dressed?.has(s))continue; const x=s%W, y=(s/W)|0; for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){ const nx=x+dx, ny=y+dy; if(inB(nx,ny) && map[ny*W+nx]===1 && !isStairs(nx,ny)) faces.push([x,y,dx,dy]); } }
   const inst = (geo, mtl, n) => { const o=new THREE.InstancedMesh(geo, mtl, Math.max(1,n)); o.frustumCulled=false; if(!n) o.visible=false; levelGroup.add(o); return o; };
   // contact shadows along every wall base
   const ao = inst(aoGeo, aoMat, faces.length); faces.forEach((f,i)=>put(ao,i, f[0]+f[2]*.72, .005, f[1]+f[3]*.72, Math.atan2(f[2],f[3])));
@@ -7346,6 +7413,7 @@ function placeProps(rooms, cells, d0){
   S.props = []; S.propBlock = new Uint8Array(W*H);
   const P = PROP_SETS[S.theme.name] || {n:[0,0], set:{}};
   const sx = T(S.P.x), sz = T(S.P.z);
+  if(S.arch)roadMaskFixtures(1);
   // everything reachable now must stay reachable
   const base = bfsFrom(sx, sz, new Int32Array(W*H));
   const wallAt = (x,y) => !inB(x,y) || map[y*W+x] === 0;
@@ -7473,7 +7541,8 @@ function buildLevel(){
     tileVar[s] = .8 + .2*((hashStr(S.seed+':'+s+':'+S.depth)%1000)/1000);
     if(s === secretAt) floorList.push(s);   // the floor under the secret wall is laid already: a blow only takes the wall away
     if(map[s]===1){ if(!isStairs(x,y)) floorList.push(s); }
-    else if(DIRS.some(([dx,dy])=>inB(x+dx,y+dy) && map[(y+dy)*W+x+dx]===1)) wallList.push(s);
+    else if(roadIsPier(s))continue;
+    else if(!roadGap(s)&&DIRS.some(([dx,dy])=>inB(x+dx,y+dy) && (map[(y+dy)*W+x+dx]===1||roadGap((y+dy)*W+x+dx)))) wallList.push(s);
   }
   floors = new THREE.InstancedMesh(floorGeo, TM.floor, floorList.length); floors.receiveShadow = true;
   ceils = new THREE.InstancedMesh(ceilGeo, TM.ceil, floorList.length+1);
@@ -7517,6 +7586,7 @@ function buildLevel(){
   if(nightEnabled())nightDanielBuild();
   nightBuildRuin();
   vaultFinish();
+  if(S.arch)roadSettle();
   tilesDirty = true;
 }
 let compObj = null, roosterObj = null, cageObj = null, prisonerObj = null, cloudObjs = new Map();
@@ -7542,19 +7612,19 @@ function syncWorld(dt){
     if(!g.visible){ u.bar.visible=false; continue; }
     let ox=0, oz=0;
     if(u.bt>0){ u.bt=Math.max(0,u.bt-dt); const s=Math.sin((1-u.bt/.22)*Math.PI)*(u.brange?-.12:.35); ox=Math.sin(g.rotation.y)*s; oz=Math.cos(g.rotation.y)*s; }
-    g.position.set(m.x+ox, u.hover + (u.float?u.float+Math.sin(time*2.4+m.id*9)*.07:0) + (u.hover?Math.sin(time*6+m.id*9)*.06:0), m.z+oz);
+    g.position.set(m.x+ox, roadHeight(m.x+ox,m.z+oz) + u.hover + (u.float?u.float+Math.sin(time*2.4+m.id*9)*.07:0) + (u.hover?Math.sin(time*6+m.id*9)*.06:0), m.z+oz);
     g.rotation.y += angDiff(g.rotation.y, m.yaw)*Math.min(1,dt*10);
     if(u.flash>0){ u.flash=Math.max(0,u.flash-dt); const f=u.flash/.28; for(const mt of u.std) mt.emissive.copy(mt.userData.base).lerp(RED,f*.85); }
     else if(u.champ){ const k=.65+.35*Math.sin(time*3+m.id*10); for(const mt of u.std) mt.emissive.copy(u.champ).multiplyScalar(k); if(u.aura) u.aura.userData.h.material.opacity=.12+.08*k; }
     animRig(u, m, dt);
     // health bar
     const bar=u.bar; bar.visible = g.visible && m.hp<m.maxhp && d<12;
-    if(bar.visible){ bar.position.set(m.x, u.barY, m.z); bar.quaternion.copy(camera.quaternion); u.barFg.scale.x = Math.max(.001, m.hp/m.maxhp); }
+    if(bar.visible){ bar.position.set(m.x, roadHeight(m.x,m.z)+u.barY, m.z); bar.quaternion.copy(camera.quaternion); u.barFg.scale.x = Math.max(.001, m.hp/m.maxhp); }
   }
   for(let i=dying.length-1;i>=0;i--){
     const g=dying[i], u=g.userData, r=u.rig; u.die-=dt; const k=1-u.die/u.dieMax, f=Math.min(1,k/.28), ease=f*f*(3-2*f);
     const sunk = dieAnim(g, u, r, k, ease, dt);
-    if(u.hover && g.position.y>0) g.position.y=Math.max(0,g.position.y-dt*4);
+    if(u.hover)g.position.y=Math.max(roadHeight(g.position.x,g.position.z),g.position.y-dt*4);
     if(k>.6 && !sunk) g.position.y-=dt*.3;
     if(u.die<=0){ levelGroup.remove(g); dying.splice(i,1); g.traverse(o=>{ if(o.geometry && !o.geometry.userData.shared) o.geometry.dispose(); }); u.M.list().forEach(mt=>mt.dispose()); }
   }
@@ -7562,13 +7632,13 @@ function syncWorld(dt){
   for(const [it,g] of itemMesh) if(!items.includes(it)){ levelGroup.remove(g); itemMesh.delete(it); }
   for(const it of items){
     let g=itemMesh.get(it);
-    if(!g){ g=buildItem(it); g.traverse(o=>{ o.castShadow=false; }); g.position.set(it.x,0,it.z); g.rotation.y=Math.random()*6; levelGroup.add(g); itemMesh.set(it,g); }
+    if(!g){ g=buildItem(it); g.traverse(o=>{ o.castShadow=false; }); g.position.set(it.x,roadStand(it.x,it.z),it.z); g.rotation.y=Math.random()*6; levelGroup.add(g); itemMesh.set(it,g); }
     const u=g.userData; g.visible = hyp(it.x-P.x,it.z-P.z) < viewDist; if(!g.visible) continue; if(u.spin) g.rotation.y += dt*.7; if(u.bob) g.children[0].position.y = Math.sin(time*2)*.05;
     if(u.flame){ const f=1+Math.sin(time*15+g.position.x)*.12; u.flame.scale.set(f,f,1); }
   }
   // chests
   for(const [c,g] of chestMesh) if(!chests.includes(c)){ levelGroup.remove(g); chestMesh.delete(c); }
-  for(const c of chests){ if(!chestMesh.has(c)){ const g=buildChest(c.treasure); g.position.set(c.x,0,c.z); g.rotation.y=Math.floor(Math.random()*4)*Math.PI/2; levelGroup.add(g); chestMesh.set(c,g); } }
+  for(const c of chests){ if(!chestMesh.has(c)){ const g=buildChest(c.treasure); g.position.set(c.x,roadStand(c.x,c.z),c.z); g.rotation.y=Math.floor(Math.random()*4)*Math.PI/2; levelGroup.add(g); chestMesh.set(c,g); } }
   // projectiles
   for(const p of projectiles){
     let g=projMesh.get(p);
@@ -7578,7 +7648,7 @@ function syncWorld(dt){
       else { add(g,G.sph(p.kind==='fire'?.08:.09,10,8),new THREE.MeshBasicMaterial({color:p.kind==='fire'?new THREE.Color(3,1.5,.4):new THREE.Color(1.6,.8,3),fog:false}),0,0,0,false); add(g,G.sph(.16,10,8),new THREE.MeshBasicMaterial({color:p.kind==='fire'?'#ff6a1a':'#6a3aff',transparent:true,opacity:.35,fog:false}),0,0,0,false); }
       levelGroup.add(g); projMesh.set(p,g);
     }
-    g.position.set(p.x,p.y,p.z); g.rotation.y=Math.atan2(p.vx,p.vz);
+    g.position.set(p.x,p.y+roadHeight(p.x,p.z),p.z); g.rotation.y=Math.atan2(p.vx,p.vz);
   }
   // hazards bubble
   for(const g of hazMeshes){ g.visible = hyp(g.position.x-P.x, g.position.z-P.z) < viewDist; }
@@ -7599,7 +7669,7 @@ function syncWorld(dt){
   if(altarObj){ const u=altarObj.userData, used=S.altar.used; u.crystal.rotation.y+=dt*(used?.2:1.2); u.crystal.position.y=1.3+Math.sin(time*1.7)*.06; u.crystal.visible=!used;
     u.flames.forEach((f,i)=>{ f.visible=!used; const fl=.85+Math.sin(time*12+i*2)*.12; f.scale.set(fl,fl,1); });
     if(!S.merchant) npcLight.intensity = used ? 0 : .8 + Math.sin(time*3)*.15; }
-  for(const [g,o] of gateObjs){ o.position.y = g.lift*(WH-.25); o.visible = hyp(g.x-P.x,g.y-P.z) < viewDist+2; }
+  for(const [g,o] of gateObjs){ o.position.y = roadStand(g.x,g.y)+g.lift*(WH-.25); o.visible = hyp(g.x-P.x,g.y-P.z) < viewDist+2; }
   for(const [t,o] of trapObjs){
     const u=o.userData, near=hyp(t.x-P.x,t.z-P.z); o.visible = near < viewDist+1; if(!o.visible) continue;
     u.mark.visible = t.found && t.kind!=='fire'; if(u.mark.visible) u.mark.material.opacity=.3+.15*Math.sin(time*4);
@@ -7621,16 +7691,16 @@ function syncCompanion(dt){
   if(!C) return;
   if(!compObj){ compObj = buildCompanion(C); compObj.userData.cid = C.id; compObj.position.set(C.x,0,C.z); levelGroup.add(compObj); }
   const g = compObj, u = g.userData;
-  g.position.set(C.x, u.hover, C.z); g.rotation.y += angDiff(g.rotation.y, C.yaw)*Math.min(1,dt*10);
+  g.position.set(C.x, roadHeight(C.x,C.z)+u.hover, C.z); g.rotation.y += angDiff(g.rotation.y, C.yaw)*Math.min(1,dt*10);
   if(u.flash>0){ u.flash=Math.max(0,u.flash-dt); for(const mt of u.std) mt.emissive.copy(mt.userData.base).lerp(RED,u.flash/.28*.85); }
   animRig(u, C, dt);
-  const bar=u.bar; bar.visible = C.hp < C.maxhp; if(bar.visible){ bar.position.set(C.x, u.barY, C.z); bar.quaternion.copy(camera.quaternion); u.barFg.scale.x = Math.max(.001, C.hp/C.maxhp); }
+  const bar=u.bar; bar.visible = C.hp < C.maxhp; if(bar.visible){ bar.position.set(C.x, roadHeight(C.x,C.z)+u.barY, C.z); bar.quaternion.copy(camera.quaternion); u.barFg.scale.x = Math.max(.001, C.hp/C.maxhp); }
 }
 function syncRooster(dt){
   const r = S.rooster;
   if(!r){ if(roosterObj){ levelGroup.remove(roosterObj); roosterObj=null; } return; }
   if(!roosterObj){ roosterObj = buildModel({model:'rooster', h:.45}); roosterObj.userData.bar.visible=false; levelGroup.add(roosterObj); }
-  roosterObj.position.set(r.x, 0, r.z); roosterObj.rotation.y += angDiff(roosterObj.rotation.y, r.yaw)*Math.min(1,dt*8);
+  roosterObj.position.set(r.x, roadHeight(r.x,r.z), r.z); roosterObj.rotation.y += angDiff(roosterObj.rotation.y, r.yaw)*Math.min(1,dt*8);
   const rg = roosterObj.userData.rig, ph = time*9;
   rg.legs.forEach((l,i)=>{ l.rotation.x = Math.sin(ph+(i?PI:0))*.7*(r.moving||0); });
   rg.head.rotation.x = r.peck>0 ? Math.max(0,Math.sin(r.peck*14))*1.1 : Math.sin(time*5)*.08;
@@ -7640,7 +7710,7 @@ function syncRooster(dt){
 function syncJail(dt){
   const pr = S.prison;
   if(!pr || !cageObj) return;
-  if(pr.gone){ if(prisonerObj){ levelGroup.remove(prisonerObj); prisonerObj=null; } cageObj.userData.lift = Math.min(1, (cageObj.userData.lift||0)+dt*.7); cageObj.position.y = cageObj.userData.lift*2.3; return; }
+  if(pr.gone){ if(prisonerObj){ levelGroup.remove(prisonerObj); prisonerObj=null; } cageObj.userData.lift = Math.min(1, (cageObj.userData.lift||0)+dt*.7); cageObj.position.y = roadStand(pr.x,pr.z)+cageObj.userData.lift*2.3; return; }
   if(!prisonerObj) return;
   const u = prisonerObj.userData, P=S.P;
   prisonerObj.rotation.y += angDiff(prisonerObj.rotation.y, Math.atan2(P.x-pr.x, P.z-pr.z))*Math.min(1,dt*2);
@@ -7652,7 +7722,7 @@ function syncClouds(dt){
   for(const c of S.clouds){
     let g = cloudObjs.get(c);
     if(!g){ g = new THREE.Group(); for(let i=0;i<7;i++){ const s=new THREE.Sprite(cloudMat); s.userData.ph=Math.random()*6; s.userData.a=Math.random()*6; s.userData.r=Math.random(); g.add(s); } levelGroup.add(g); cloudObjs.set(c,g); }
-    g.position.set(c.x, 0, c.z);
+    g.position.set(c.x, roadHeight(c.x,c.z), c.z);
     const fade = Math.min(1, c.t/1, ((c.max||4)-c.t+.3)/.6);
     g.children.forEach(s=>{ const u=s.userData, a=u.a+time*.3, rr=u.r*c.r*.7; s.position.set(Math.cos(a)*rr, .35+Math.sin(time*1.3+u.ph)*.15+u.r*.5, Math.sin(a)*rr); const sz=c.r*(1.2+u.r)*Math.max(.2,fade); s.scale.set(sz,sz*.8,1); });
   }
@@ -7735,7 +7805,7 @@ function dieAnim(g, u, r, k, ease, dt){
     r.spine.rotation.x = (r.hunch||0) + .45*a; r.shL.rotation.x += (-.2 - r.shL.rotation.x)*Math.min(1, dt*4); r.shR.rotation.x += (-.9*a - r.shR.rotation.x)*Math.min(1, dt*4);
     if(s > 0 && !u.dust){ u.dust = true; FX.puff(g.position.x, g.position.z); FX.puff(g.position.x+.3, g.position.z-.2); shake = Math.max(shake, .18); SFX.p.fall({source:g.position,model:K}); }
     if(s > 0 && Math.random() < dt*6) FX.puff(g.position.x + (Math.random()-.5)*.8, g.position.z + (Math.random()-.5)*.8);
-    g.position.y = -s*s*(u.h + .3); return true;
+    g.position.y = roadHeight(g.position.x,g.position.z)-s*s*(u.h + .3); return true;
   }
   // the big ones stagger to their knees, then topple forward with a thud
   if(BIG_FALL.includes(K)){
@@ -7787,7 +7857,7 @@ const FX = {
     if(t==='P'){ x=r.width/2 + (Math.random()*80-40); y=r.height*.68 + (Math.random()*20-10); }
     else {
       const g=monMesh.get(t); const hh = g ? g.userData.barY : 1.2;
-      const p=new THREE.Vector3(t.x, hh, t.z).project(camera);
+      const p=new THREE.Vector3(t.x, roadHeight(t.x,t.z)+hh, t.z).project(camera);
       if(p.z>1 || Math.abs(p.x)>1.1 || Math.abs(p.y)>1.1) return;
       x=(p.x+1)/2*r.width + (Math.random()*16-8); y=(1-p.y)/2*r.height;
     }
@@ -7847,7 +7917,7 @@ function updateCamera(dt){
   eyeY += ((dead?.25:EYE) - eyeY)*Math.min(1,dt*3);
   camRoll += ((dead?.5:0) - camRoll)*Math.min(1,dt*3);
   dlgCamera(dt);
-  camera.position.set(P.x + sx, eyeY + Math.abs(bob) + sy, P.z);
+  camera.position.set(P.x + sx, eyeY + roadHeight(P.x,P.z) + Math.abs(bob) + sy, P.z);
   // the title screen: no hands, the gaze drifts slowly over the hearth
   const drift = frontEnd ? Math.sin(time*.09)*.3 : 0; held.g.visible = !frontEnd;
   // «Хмель»: the world sways and lags behind the eyes
@@ -8320,7 +8390,7 @@ function dlgCamera(dt){
   const P = S.P;
   if(DLG && DLG.x !== undefined){ const dx = DLG.x - P.x, dz = DLG.z - P.z, d = hyp(dx, dz) || 1, k = Math.min(1, dt*4);
     // the face sits in the upper part of the screen, above the frame with the answers
-    P.yaw += angDiff(P.yaw, Math.atan2(-dx, -dz))*k; P.pitch += (Math.atan2((DLG.h || 1.4) - EYE, d) - .2 - P.pitch)*k;
+    P.yaw += angDiff(P.yaw, Math.atan2(-dx, -dz))*k; P.pitch += (Math.atan2((DLG.h || 1.4) + roadStand(DLG.x,DLG.z)-roadHeight(P.x,P.z) - EYE, d) - .2 - P.pitch)*k;
     if(DLG.face) DLG.face(); }
   const want = DLG ? baseFov*.62 : baseFov;
   if(Math.abs(camera.fov - want) > .05){ camera.fov += (want - camera.fov)*Math.min(1, dt*5); camera.updateProjectionMatrix(); }
@@ -9173,7 +9243,7 @@ const nightDepth = () => nightIsReturning() ? MAXD : S.depth;
 const nightPos = n => ({x:n%W, y:(n/W)|0});
 const nightIndex = o => T(o.z??o.y)*W+T(o.x);
 const nightFields = ['merchant','treasury','altar','traps','seen','keyDropped','prison','rooster','props','special','secret',
-  'decor','arena','nightYard','fl','rekindled','curse'];
+  'decor','arena','nightYard','fl','rekindled','curse','arch'];
 const nightSkip = new Set(['tgt','wtg','lastTgt','hazIn','_dt']);
 const nightEncode = o => JSON.stringify(o,(k,v)=>nightSkip.has(k) ? undefined : v);
 const nightData = arr => Array.from(arr).join('');
@@ -9243,7 +9313,7 @@ function nightBind(){
   const approach=new Set(order.slice(-5));
   let best=-1,score=Number.MAX_VALUE;
   const old=monsters.find(m=>m.mini);
-  const avoid=[...items,...chests,...S.traps,...monsters.filter(m=>m!==old),S.prison,S.merchant,S.altar].filter(Boolean);
+  const avoid=[...items,...chests,...S.traps,...monsters.filter(m=>m!==old),S.prison,S.merchant,S.altar,S.arch&&S.rooster].filter(Boolean);
   for(const i of floorCells()){
     const x=i%W,z=(i/W)|0,d=hyp(x-stairs.x,z-stairs.y);
     if(reach[i]>=9999 || reach[i]<=3 || !walkable(x,z) || d>7 || S.gates.has(i) || avoid.some(m=>hyp(m.x-x,(m.z??m.y)-z)<.85))continue;
@@ -9287,7 +9357,15 @@ function nightPath(start,goal,near=false){
 }
 // Re-route a real part of the old path. An intact bypass is preferred. A
 // dead-straight tunnel can acquire a parallel breach in solid, unclaimed rock.
+function roadMaskFixtures(block){
+  for(const p of [S.merchant,S.altar])if(p)S.propBlock[nightIndex(p)]=block;
+}
 function nightCaveIn(){
+  if(!S.arch)return roadCaveInGround();
+  roadMaskFixtures(1);
+  try{return roadCaveInGround();}finally{roadMaskFixtures(0);}
+}
+function roadCaveInGround(){
   const start={x:T(S.P.x),y:T(S.P.z)}, goal=S.road.entry;
   const path=nightPath(start,goal), road=S.road;
   const rng=mulberry32(hashStr([S.seed,S.cycle,S.depth,'fault'].join('/')));
@@ -9307,7 +9385,7 @@ function nightCaveIn(){
   if(S.nightYard && stairs)protect(stairs,6);
   const locked=bfsFrom(start.x,start.y,new Int32Array(W*H));
   for(let n=0;n<map.length;n++)if(map[n]===1&&locked[n]===9999&&!S.propBlock[n])protect(nightPos(n),1);
-  const legal=n=>n%W>1 && n%W<W-2 && n>=2*W && n<W*(H-2) && !safe.has(n);
+  const legal=n=>n%W>1 && n%W<W-2 && n>=2*W && n<W*(H-2) && !safe.has(n) && !roadSoftWall(n) && !roadSpan(n);
   const candidates=path.slice(4,-4).filter(i=>legal(i)).map(i=>[i,rng()]).sort((a,b)=>a[1]-b[1]);
   const attempt=(n,open)=>{
     if(!legal(n)||map[n]!==1||!open.every(i=>legal(i)&&!map[i]))return false;
@@ -9472,7 +9550,7 @@ const nightPit=(x,z)=>x>=27&&x<=33&&z>=14&&z<=22;
 const nightInShaft=()=>nightIsReturning()&&S.road.shaft;
 function nightShaft(){
   S.depth=7;S.road.shaft=true;S.road.falls=[];S.road.cuts=[];S.road.entry={x:30,y:8};
-  S.theme=nightShaftTheme();S.nightYard=null;
+  S.theme=nightShaftTheme();S.nightYard=null;S.arch=null;
   map=new Uint8Array(W*H);dist=new Int32Array(W*H);vis=new Uint8Array(W*H);explored=new Uint8Array(W*H);
   S.propBlock=new Uint8Array(W*H);S.gates=new Map();S.reserved=new Set();
   for(const key of ['prison','treasury','altar','rooster','merchant','arena','secret'])S[key]=null;
@@ -9669,6 +9747,7 @@ function nightPrepareYard(){
       // Prefer a layout that does not tear a shortcut from the entrance through
       // the final wall of an otherwise winding level.
       score-=Math.max(0,goal-shortcut)*30+(start-37)*7;
+      if(S.arch)score+=(dx===1&&dz===0?1000000:0)-Math.abs(shift)*3000;
       fits.push({dx,dz,shift,width,deep,start,score});
     }
   }
@@ -9677,6 +9756,7 @@ function nightPrepareYard(){
   function keep(yard){
     const {mx,mz}=yard,index=nightYardIndex(yard);
     // Keep falling masonry out of plinths, graves and the fence.
+    if(S.arch)for(let x=mx-1;x<=mx+2;x++)for(let z=mz-2;z<=mz+2;z++)S.reserved.add(index(x,z));
     for(let x=mx;x<=mx+1;x++)for(let z=mz-1;z<=mz+1;z++)S.reserved.add(index(x,z));
     for(const z of yard.fence)S.reserved.add(index(45,z));
     for(const [x,z] of yard.plots)S.reserved.add(index(x,z));
@@ -10336,7 +10416,7 @@ function nightDanielWall(){
        || avoid.some(p=>hyp(x-p.x,z-(p.z??p.y))<2.8)
        || hazards.some(p=>hyp(x-p.x,z-p.z)<p.r+.55)) continue;
     for(const [dx,dz] of DIRS.slice(0,4)){
-      if(!inB(x+dx,z+dz) || map[s+dx+dz*W]!==0) continue;
+      if(!inB(x+dx,z+dz) || map[s+dx+dz*W]!==0 || roadSoftWall(s+dx+dz*W)) continue;
       const back = walkable(x-dx,z-dz), clear = back && walkable(x-2*dx,z-2*dz);
       const n = roll()*5 + (clear?3:back?1:0) + (steps>=7 && steps<=24?3:0)
         - (monsters.some(m=>hyp(x-m.x,z-m.z)<2)?6:0);
@@ -11097,7 +11177,7 @@ function nightBuildRuin(){
         fragments.setMatrixAt(a.i,hide);
       } else {
         q.setFromEuler(e.set(a.rot,a.yaw,a.rot*.4));
-        matrix.compose(v.set(x,a.y,z),q,scale.set(a.r*1.14,a.r,a.r*.88));
+        matrix.compose(v.set(x,roadHeight(x,z)+a.y,z),q,scale.set(a.r*1.14,a.r,a.r*.88));
         fragments.setMatrixAt(a.i,matrix);
       }
     }
@@ -11116,7 +11196,7 @@ function nightBuildRuin(){
       const r=a.r*(.41+1.48*t), alpha=Math.min(1,t*6)*(1-t)*a.alpha;
       for (let j=0;j<4;j++){
         const k=count*4+j, u=(j===0||j===3)?-r:r;
-        pos.setXYZ(k,a.x+x*u,a.y+(j<2?-1:1)*r*.73,a.z+z*u);
+        pos.setXYZ(k,a.x+x*u,roadHeight(a.x,a.z)+a.y+(j<2?-1:1)*r*.73,a.z+z*u);
         normal.setXYZ(k,-z,0,x);
         rgba.setXYZW(k,1,1,1,alpha);
       }
@@ -12359,6 +12439,7 @@ function vaultTint(){
 function vaultPlace(kit,name,material,cast=false,ranges=null){
   if(!kit.count())return;
   const g=kit.geometry();
+  roadDrape(g,name);
   const m=ranges?material.clone():material;
   if(ranges){
     m.vertexColors=true;m.onBeforeCompile=material.onBeforeCompile;m.customProgramCacheKey=material.customProgramCacheKey;
@@ -12389,12 +12470,15 @@ function vaultPrepare(){
   // A clearance field controls the vault. Each grid point has just one height,
   // so two neighbouring bays and all their stone sides always meet.
   const air=new Uint8Array(map),height=v.grid=new Float32Array((W+1)*(H+1));
+  if(S.arch?.piers)for(const n of Object.keys(S.arch.piers))air[n]=1;
   if(v.secret>=0)air[v.secret]=1;
+  if(S.arch)for(const n of Object.keys(S.arch.voids))air[n]=1;
+  roadPierCores(v,air);
   const clearance=new Uint8Array(W*H);
   for(let i=0;i<air.length;i++)clearance[i]=air[i]?8:0;
   for(let i=0;i<air.length;i++)if(air[i])clearance[i]=Math.min(clearance[i-1],clearance[i-W])+1;
   for(let i=air.length-1;i>=0;i--)if(air[i])clearance[i]=Math.min(clearance[i],clearance[i+1]+1,clearance[i+W]+1);
-  const chap=depth===5&&S.special?.find(s=>s.kind==='chapel')?.r,arena=S.arena;
+  const chap=roadNave()||(depth===5&&S.special?.find(s=>s.kind==='chapel')?.r),arena=S.arena;
   const hash=hashStr(S.seed+'!'+depth)%271;
   for(let z=0;z<=H;z++)for(let x=0;x<=W;x++){
     const s=z*W+x;
@@ -12503,7 +12587,7 @@ function vaultArch(F,run,rise,spring,band,col,opts={}){
 // Frame the existing altar only. Do not invent a chapel on a different roll.
 function vaultSanctuary(v){
   if(v.depth!==5)return;
-  const altar=S.props?.find(p=>p.t==='altarTable'),r=S.special?.find(p=>p.kind==='chapel')?.r;
+  const altar=S.props?.find(p=>p.t==='altarTable'),r=roadNave()||S.special?.find(p=>p.kind==='chapel')?.r;
   const clear=(x,z)=>inB(x,z)&&v.air[x+z*W]===1;
   if(!altar||!r)return;
   const dx=Math.round(Math.sin(altar.ry)),dz=Math.round(Math.cos(altar.ry)),x=T(altar.x),z=T(altar.z);
@@ -12545,6 +12629,7 @@ function vaultSanctuary(v){
       const flat=!wall(j*side,d-.5)&&!wall(j*side,d+1.5)&&wall((j+1)*side,d-.5)&&wall((j+1)*side,d+1.5);
       if(!recess&&!flat)continue;
       if(recess&&!clear(a-dz*side,b+dx*side))continue;
+      if(r.nave&&(!recess||j!==7||![25,35].includes(a)))continue;
       seats.push({a,b,j,d,recess,side,score:(recess?100:10)+j*2-Math.abs(d-depth*.5)});
       break;
     }
@@ -12755,6 +12840,10 @@ function vaultFinish(){
       if(S.arena)vaultArena(v);
       if(stairs)vaultDescent(v);
     }
+  }
+  if(S.arch){
+    if([1,2,3,6,8].includes(v.depth))roadMasonryArt(v,S.arch);else roadCathedralArt(v,S.arch);
+    roadBanks(v,S.arch);
   }
   if(v.shell.count())vaultPlace(v.shell,'Архитектура',new THREE.MeshStandardMaterial({
     map:DETAIL.map,color:S.hub?0xc1b8aa:v.depth===5?0x635f5d:0x8e8782,vertexColors:true,side:THREE.DoubleSide,roughness:.94
@@ -14482,14 +14571,14 @@ function waxFrontal(){
 /* ------ lamp ------ */
 /* Полутень. The approved B3 response is evaluated in world space; the
    sanctuary and its light travel with the generated table, never a fixed seed. */
-const waxLight={state:{value:new THREE.Vector4()}, key:{value:candleLight.position},
+const waxLight={ground:{value:0},state:{value:new THREE.Vector4()}, key:{value:candleLight.position},
  altar:{value:new THREE.Vector3(-500,0,-500)},depth:0,hemi:1,fire:new THREE.Color(),
  embers:[],ticks:0};
 function waxShader(m,surface){
   const wall=surface==='wall',floor=surface==='floor',wood=surface==='oak';
   m.customProgramCacheKey=()=> 'wax-stone-03-'+surface;
   m.onBeforeCompile=sh=>{
-    sh.uniforms.waxLamp=waxLight.state;sh.uniforms.waxKey=waxLight.key;sh.uniforms.waxTable=waxLight.altar;
+    sh.uniforms.waxGround=waxLight.ground;sh.uniforms.waxLamp=waxLight.state;sh.uniforms.waxKey=waxLight.key;sh.uniforms.waxTable=waxLight.altar;
     sh.vertexShader='varying vec3 waxP;\n'+sh.vertexShader.replace('#include <project_vertex>',`
 #include <project_vertex>
 vec4 wP=vec4(transformed,1.);
@@ -14516,6 +14605,7 @@ waxP=(modelMatrix*wP).xyz;
   float exposure=dot(reflectedLight.directDiffuse,coeff)/max(l,.01);
   float warm=smoothstep(.025,.56,exposure)*smoothstep(.22,.96,incidence)*(1.-smoothstep(.46,2.95,distKey));
   float pool=1.-smoothstep(.27,2.65,distance(waxTable,p));
+  p.y-=waxGround;
   float crypt=1.-step(.3,abs(waxLamp.z-5.));
   vec3 cold=vec3(.62,.80,1.02);
   vec3 shade=received;
@@ -14574,7 +14664,7 @@ waxP=(modelMatrix*wP).xyz;
   shade=fuel>0.?stained:vec3(l)*cold*.08*(1.-smoothstep(.07,.49,p.y))*nearEye;
 `;
     const trim=`shade*=fuel>0.?1.:0.;`;
-    sh.fragmentShader='varying vec3 waxP;\nuniform vec4 waxLamp;\nuniform vec3 waxKey,waxTable;\n'+sh.fragmentShader.replace('#include <tonemapping_fragment>',common+(wall?stone:floor?tiles:wood?oak:trim)+'\ngl_FragColor.rgb=shade;\n#include <tonemapping_fragment>');
+    sh.fragmentShader='varying vec3 waxP;\nuniform vec4 waxLamp;uniform float waxGround;\nuniform vec3 waxKey,waxTable;\n'+sh.fragmentShader.replace('#include <tonemapping_fragment>',common+(wall?stone:floor?tiles:wood?oak:trim)+'\ngl_FragColor.rgb=shade;\n#include <tonemapping_fragment>');
   };
 }
 function waxOak(old){
@@ -14619,7 +14709,7 @@ function waxSanctuary(){
 function waxFalloff(r,lit){return lit?(r+1.6)*(waxLight.depth===5?.82:.91):1.66}
 function waxGlint(cf,lit,r,lean,f){
   lit=!!lit;f.visible=lit;f.userData.f.visible=lit;f.userData.h.visible=lit;
-  const L=waxLight;L.state.value.set(lit?Math.max(cf,.01):0,r,L.depth,time);
+  const L=waxLight;L.ground.value=roadHeight(S.P.x,S.P.z);L.state.value.set(lit?Math.max(cf,.01):0,r,L.depth,time);
   hemi.intensity=lit?L.hemi:.019;
   if(lit){candleLight.color.copy(L.fire);candleLight.intensity*=L.depth===5?.83:.92}
   else {candleLight.color.setRGB(.35,.47,.77);candleLight.intensity=.05}
@@ -14643,6 +14733,1345 @@ function waxGlint(cf,lit,r,lean,f){
     f.userData.f.position.x=lean*.012-curl*.017;
     f.userData.h.material.opacity=.18+.029*Math.sin(time*7.7)+.014*Math.sin(time*15.2);
   }
+}
+
+/* ------ plans ------ */
+/* Floor drafting tools. A paper is a local coordinate system in the same grid
+   as the original dungeon. Nothing here rolls encounters or consumes game RNG. */
+function roadPaper(d){
+  const a={d,v:1,start:null,end:null,focus:null,marks:[],shots:[],rooms:[],lifts:[],voids:{}};
+  const paint=(x,z,w,h,kind)=>{
+    for(let i=Math.max(1,z);i<=Math.min(H-2,z+h-1);i++)for(let j=Math.max(1,x);j<=Math.min(W-2,x+w-1);j++){
+      const n=i*W+j;map[n]=kind===1?1:0;
+      if(typeof kind==='string')a.voids[n]=kind;
+      else delete a.voids[n];
+    }
+    return p;
+  };
+  const p={a,d,rooms:a.rooms,
+    rect(x,z,w,h){return paint(x,z,w,h,1)},
+    room(x,z,w,h){a.rooms.push({x,y:z,w,h,cx:x+(w>>1),cy:z+(h>>1)});return p.rect(x,z,w,h)},
+    hall(x,z,w,h){a.rooms.push({x,y:z,w,h,cx:x+(w>>1),cy:z+(h>>1),pillars:true});return p},
+    rock(x,z,w=1,h=1){return paint(x,z,w,h,0)},
+    void(x,z,w,h,kind){return paint(x,z,w,h,kind)},
+    oval(x,z,rx,rz){
+      for(let j=Math.ceil(z-rz);j<=z+rz;j++){
+        const dx=rx*Math.sqrt(Math.max(0,1-((j-z)/rz)**2));
+        p.rect(Math.ceil(x-dx),j,Math.floor(x+dx)-Math.ceil(x-dx)+1,1);
+      }
+      return p;
+    },
+    path(points,w=1){
+      let [x,z]=points[0]; const h=Math.floor((w-1)/2);
+      for(const [u,v] of points){
+        const n=Math.max(Math.abs(u-x),Math.abs(v-z),1);
+        for(let i=0;i<=n;i++)p.rect(x-h+Math.round(i*(u-x)/n),z-h+Math.round(i*(v-z)/n),w,w);
+        x=u;z=v;
+      }
+      return p;
+    },
+    open(x,z){return x>0&&z>0&&x<W-1&&z<H-1&&map[z*W+x]===1},
+    at(x,z){a.start=[x,z];return p},
+    to(x,z){a.end=[x,z];return p},
+    focus(x,z){a.focus=[x,z];return p},
+    shot(x,z,yaw,pitch=0){a.shots.push([x,z,yaw,pitch]);return p},
+    lift(x,z,w,h,Y,run=5){a.lifts.push([x,z,w,h,Y,run]);return p},
+    mark(type,x,z,rot=0,extra=0){a.marks.push({type,x,z,rot,extra});return p}
+  };
+  return p;
+}
+function roadPlan(d){
+  map.fill(0);
+  const p=roadPaper(d);
+  if([1,2,3,6,8].includes(d))roadMasonry(p);else roadCathedral(p);
+  return p.a;
+}
+
+/* ------ masonry ------ */
+/* Five fixed ground plans. Co-ordinates describe the original tile centres.
+   All ordinary rooms are intact rectangles, available to the game's furnishing
+   pass. Large set pieces use solid masonry for their actual collision. */
+function roadMasonry(p){
+  const half=Math.PI*.5;
+  function oct(x,z,w,h,c,cut=false){
+    for(let i=0;i<h;i++){
+      const n=Math.max(0,c-Math.min(i,h-i-1));
+      if(cut)p.rock(x+n,z+i,w-2*n,1);
+      else p.rect(x+n,z+i,w-2*n,1);
+    }
+  }
+  switch(p.d){
+  case 1:{
+    // The pair of burial grounds at the entrance open onto a ruined octagon.
+    // The last eighteen tiles are left clear for nightPrepareYard's real gate.
+    p.room(13,17,6,7).rect(19,19,3,3);
+    oct(20,14,11,12,3);
+    p.rock(24,19,2,3).rock(28,16,1,2).rock(28,23,1,2);
+    p.room(16,9,8,4).rect(16,13,2,4).rect(22,12,2,4);
+    p.room(28,9,7,4).rect(24,10,4,2).rect(29,13,2,4).rect(33,13,2,5);
+    p.rect(19,23,2,6).rect(17,26,6,4).rect(23,28,8,2).rect(24,25,2,3);
+    p.rect(30,24,3,6).room(33,24,4,5);
+    p.rect(30,17,7,2).rect(30,22,7,2).rect(35,18,2,5);
+    p.rect(36,20,20,1);
+    p.at(15,20).to(55,20).focus(25,20);
+    p.lift(22,17,6,7,.54,4).lift(37,9,20,22,.89,5);
+    p.mark('yardGates',19,20,half).mark('graveUrn',24.5,20);
+    p.mark('yardGates',31.5,17.5,half,1);
+    p.shot(15,20,-half,.105).shot(21,19,-1.89,.123).shot(49,20.23,-1.59,.281);
+    break;
+  }
+  case 2:{
+    // Two barrel galleries. Walk either length of the cellar or change wings
+    // by way of the oak press. The side chambers open on short blind necks.
+    p.room(3,14,6,7).rect(9,16,3,3);
+    oct(12,12,8,11,2);
+    p.rect(14,8,3,19).rect(14,8,34,3).rect(14,25,34,3);
+    p.rect(21,10,2,16).rect(37,10,2,16).rect(43,10,3,16);
+    p.rect(18,16,8,3).rect(34,16,10,3);
+    p.rock(19,16,2,3).rock(39,16,2,3);
+    p.rect(17,14,6,2).rect(17,19,6,2).rect(37,14,7,2).rect(37,19,7,2);
+    oct(24,12,13,11,2);
+    p.rock(29,16,3,3).rect(29,10,3,3).rect(29,22,3,3);
+    oct(41,12,10,11,2);
+    p.rect(51,16,4,3);
+    for(const [x,z,w,h,door] of [[12,3,5,4,15],[21,3,5,4,23],[33,3,5,4,35],[44,3,5,4,46]]){
+      p.room(x,z,w,h).rect(door,7,1,1);
+    }
+    for(const [x,w,door] of [[12,5,15],[21,5,24],[32,5,34],[44,5,46]]){
+      p.room(x,29,w,4).rect(door,28,1,1);
+    }
+    p.room(5,24,4,4).rect(9,26,5,1);
+    p.room(51,7,5,4).rect(48,9,3,1);
+    p.hall(24,12,13,11).hall(41,12,10,11);
+    p.at(5,17).to(54,17).focus(30,17);
+    p.lift(24,12,13,11,.7,5).lift(45,24,6,9,1.08,6);
+    p.mark('cellarPress',30,17);
+    for(const [x,z,n,rot] of [[19,11,2,0],[24,11,2,0],[32,11,2,0],[39,11,2,0],
+       [18,24,2,Math.PI],[24,24,2,Math.PI],[34,24,2,Math.PI],[40,24,2,Math.PI]]){
+      p.mark('wineRacks',x,z,rot,n);
+    }
+    // Keep the frame feet clear of the rack faces and each cellar doorway.
+    for(const x of [17.25,26.5,34,41.5])p.mark('oakVault',x,9,half);
+    for(const x of [20.25,27.5,36.25,41.75])p.mark('oakVault',x,26,half);
+    p.shot(17,9,-half,.048).shot(25.15,17,-half,.089).shot(37.8,26,-half,.049).shot(50,17,-half,.018);
+    break;
+  }
+  case 3:{
+    // Upper race makes a right-angle drop into the second collector.
+    // The short route changes banks twice. A dry service loop bypasses the elbow.
+    p.room(3,9,5,8).rect(8,9,28,3).rect(8,15,22,3);
+    p.void(8,12,25,3,'water').void(30,15,3,8,'water').void(18,23,35,3,'water');
+    p.rect(33,12,3,11).rect(27,17,3,6);
+    p.rect(18,20,12,3).rect(33,20,20,3).rect(18,26,38,3);
+    p.rect(8,17,2,9).rect(10,23,8,3).rect(15,20,3,9).rect(53,20,4,9);
+    // The valve gallery is offset from the east bank and rejoins it further south.
+    p.rect(35,10,5,2).rect(39,9,8,6).rect(44,15,2,5);
+    p.rock(42,11,2,2);
+    for(const [x,z,w,h,door] of [[9,3,6,4,12],[19,2,7,5,22],[29,3,6,4,31]]){
+      p.room(x,z,w,h).rect(door,7,1,2);
+    }
+    p.room(2,20,5,5).rect(7,22,1,1);
+    p.room(49,10,6,5).rect(47,12,2,1);
+    p.room(20,30,7,4).rect(23,29,1,1);
+    p.room(36,30,7,4).rect(39,29,1,1);
+    for(const [x,z,w] of [[12,12,2],[23,12,3],[19,23,2],[34,23,3],[47,23,2]]){
+      p.rect(x,z,w,3).mark('raceBridge',x+(w-1)/2,z+1,0,w);
+    }
+    p.rect(30,18,3,2).mark('raceBridge',31,18.5,half,2);
+    for(const x of [10,17,21,28])p.mark('sluice',x,13,half);
+    for(const x of [24,29,40,44,51])p.mark('sluice',x,24,half);
+    p.mark('gateWheel',42.5,11.5).mark('flumeMouth',7.5,13,half).mark('flumeMouth',52.5,24,-half);
+    p.at(4,10).to(56,27).focus(31,18);
+    p.lift(3,7,21,10,.67,6).lift(38,8,10,8,1.22,5).lift(52,21,6,8,.74,4);
+    p.shot(10,10.81,-1.895,.049).shot(24,10,-Math.PI,.041).shot(28.32,18.5,-1.49,.056).shot(39.45,12,-1.46,.13);
+    break;
+  }
+  case 6:{
+    // The flooded hall has no straight riverbank. A broken perimeter walk
+    // surrounds a network of raised islands joined by short causeways.
+    p.void(9,7,42,23,'water');
+    p.rect(9,7,3,23).rect(48,7,3,23);
+    p.rect(12,7,12,2).rect(30,7,18,2).rect(12,28,24,2).rect(43,28,5,2);
+    p.room(3,15,5,7).rect(8,17,1,3);
+    p.room(52,15,6,7).rect(51,17,1,3);
+    p.room(3,7,5,4).rect(8,9,1,1).room(3,24,5,4).rect(8,26,1,1);
+    p.room(18,2,5,4).rect(20,6,1,1).room(36,2,5,4).rect(38,6,1,1);
+    p.room(52,7,5,4).rect(51,9,1,1).room(52,25,5,4).rect(51,27,1,1);
+
+    oct(14,10,8,8,2);oct(16,21,7,6,2);oct(24,12,13,13,3);
+    oct(38,10,7,6,2);oct(38,19,9,7,2);
+    for(const [x,z,w,h] of [[12,13,3,3],[17,9,2,2],[21,14,5,2],[18,17,2,5],
+      [12,23,5,2],[22,22,5,2],[18,26,3,2],[29,9,3,4],[29,24,3,4],
+      [35,14,5,2],[41,9,2,2],[44,12,4,2],[40,15,2,5],[36,20,4,2],
+      [46,21,2,3],[43,25,2,3]])p.rect(x,z,w,h);
+    for(const x of [27,33])for(const z of [15,18,21]){
+      p.rock(x,z).mark('drownedPillar',x,z,0,1);
+    }
+    for(const [x,z] of [[17,13],[20,16],[19,24],[41,12],[41,22],[44,22]]){
+      p.rock(x,z).mark('drownedPillar',x,z);
+    }
+    for(const z of [15,18,21])p.mark('drownedArc',30,z,0,6);
+    for(const x of [27,33])for(const z of [16.5,19.5])p.mark('drownedArc',x,z,half,3);
+    p.mark('drownedArc',42.5,22,0,3);
+    p.hall(24,12,13,13);
+    p.lift(24,12,13,13,1.08,5).lift(14,10,8,8,.61,4).lift(38,19,8,7,.45,4);
+    p.at(5,18).to(56,18).focus(30,18);
+    p.shot(30,12.25,-Math.PI,.19).shot(22.7,15,-1.96,.156).shot(42.32,19.71,-3.04,.104).shot(10,14,-1.44,.07);
+    break;
+  }
+  case 8:{
+    // Two concentric octagonal ambulatories. Offset gates prevent an
+    // uninterrupted sprint to the seal. The last ring is the inner court.
+    oct(10,4,41,29,6);oct(12,6,37,25,5,true);
+    oct(15,9,31,19,4);oct(18,12,25,13,3,true);
+    oct(20,14,21,9,3);
+    p.room(3,16,6,5).rect(9,17,2,3);
+    p.room(3,8,6,5).rect(9,11,3,1).room(3,24,6,5).rect(9,25,4,1);
+    p.room(52,7,6,6).rect(50,11,2,1).room(52,24,6,5).rect(49,25,3,1);
+    p.room(52,16,6,5).rect(51,18,1,1);
+    // A cut on each diagonal plus a pair of opposed inner gateways.
+    p.rect(18,6,3,5).rect(40,25,3,6).rect(45,16,4,2);
+    p.rect(26,22,3,4).rect(35,11,3,4);
+    p.rock(24,17,2,3).rock(35,17,2,3);
+    for(const [x,z,angle,w] of [[19,7,0,3],[41,29,0,3],[46.5,16.5,half,2],[27,23.5,0,3],[36,12.5,0,3]]){
+      p.mark('ritualGate',x,z,angle,w);
+    }
+    for(const x of [24.5,35.5])p.mark('ritualStone',x,18);
+    p.mark('ritualSeal',30,18);
+    p.at(4,18).to(30,18).focus(30,18);
+    p.lift(20,14,21,9,1.31,5).lift(40,4,7,5,.78,4);
+    p.shot(19,5.25,-Math.PI,.035).shot(32.4,18.58,1.348,.042).shot(27,21.69,-.74,.117).shot(47.2,16.5,half,.016);
+    break;
+  }
+  }
+  // These solid footprints get a full three-dimensional replacement. They stay
+  // opaque to sight, solid in map and off limits to the generator of breaches.
+  const bodies=p.a.piers={};
+  function keep(x,z,w,h){
+    for(let i=0;i<w;i++)for(let j=0;j<h;j++)if(!p.open(x+i,z+j))bodies[(z+j)*W+x+i]=1;
+  }
+  for(const m of p.a.marks){
+    if(m.type==='drownedPillar')keep(m.x,m.z,1,1);
+    if(m.type==='cellarPress')keep(m.x-1,m.z-1,3,3);
+    if(m.type==='graveUrn'||m.type==='ritualStone')keep(m.x-.5,m.z-1,2,3);
+  }
+  return p;
+}
+function roadIsPier(s){return !!S?.arch?.piers?.[s]}
+/* Each assembly uses the existing floor buffer, fog, light and contours.
+   The wall-footprint coordinates above are also the centres of these pieces. */
+function roadMasonryArt(v,a){
+  const iron=0x423e3d,steel=0x736962,bronze=0xad7951,brass=0xc39962;
+  const oak=0x71442d,heart=0x462e27,stave=0xab7549,stone=0x877b72,top=0xaea08a;
+  const shell=v.shell;
+  // A segmented stone / iron ring across a vertical plane.
+  function wheel(F,x,y,z,r,w,l,col,n,angle=0){
+    for(let i=0;i<n;i++){
+      const a=angle+i*2*PI/n,b=angle+(i+1)*2*PI/n;
+      const at=(k,d)=>[x+Math.cos(k)*d,y+Math.sin(k)*d];
+      F.stone([at(a,r-w),at(a,r),at(b,r),at(b,r-w)],z-l*.5,z+l*.5,col,.92+.058*(i%3));
+    }
+  }
+  function urn(F){
+    // Weathered lid, two cast handles and a broad basin cut from a single block.
+    F.box(0,.001,0,1.98,.234,2.966,stone,.83,.041);
+    F.box(0,.233,0,1.89,.098,2.841,top,.9,.011);
+    F.box(0,.331,0,1.731,.493,2.612,stone,.83,.032);
+    F.box(0,.824,0,1.935,.143,2.87,top,.91,.029);
+    F.box(0,.967,0,1.428,.168,1.45,stone,.89,.018);
+    const lathe=[[1.136,.449],[1.235,.527],[1.316,.381],[1.475,.341],[1.627,.584],
+       [1.777,.657],[1.977,.593],[2.114,.443],[2.193,.423],[2.241,.508],[2.313,.442],[2.413,.141]];
+    for(let i=1;i<lathe.length;i++){
+      const [a,r]=lathe[i-1],[b,q]=lathe[i];
+      F.rod([0,a,0],[0,b,0],r,q,[2,6,9].includes(i)?bronze:top,.82+.093*(i%3),10,false);
+    }
+    F.rod([0,2.399,0],[0,2.622,0],.148,.035,bronze,1.2,7);
+    for(const s of [-1,1]){
+      wheel(F,s*.601,1.926,.013,.224,.069,.104,bronze,8);
+      F.box(0,.364,s*1.313,.52,.409,.067,top,.95,.018);
+      F.box(0,.396,s*1.351,.072,.296,.023,iron,1.1);
+      F.box(0,.575,s*1.351,.212,.059,.023,iron,1.1);
+      for(const q of [-1,1]){
+        F.box(s*.832,.358,q*1.216,.123,.425,.148,top,.91,.016);
+        F.rod([s*.795,.954,q*1.218],[s*.795,1.166,q*1.218],.109,.064,bronze,1.16,6);
+      }
+    }
+  }
+  function press(F){
+    // Massive oak screw press. The old 3 by 3 masonry island is the vat's
+    // real collision volume, and both aisles around it remain navigable.
+    F.box(0,.01,0,2.992,.219,2.992,0x645040,.89,.021);
+    F.box(0,.229,0,2.882,.089,2.864,bronze,.91,.023);
+    for(let j=0;j<12;j++){
+      const a=(j+.5)*PI/6,b=a+.501;
+      const q=(k,h,r)=>[r*Math.cos(k),h,r*Math.sin(k)];
+      F.plate([q(a,.293,1.316),q(b,.293,1.316),q(b,1.426,1.404),q(a,1.426,1.404)],stave,.74+.127*(j%3));
+    }
+    F.rod([0,.323,0],[0,1.372,0],1.266,1.378,heart,1,12);
+    for(const h of [.426,.951,1.337]){
+      const r=1.353+h*.066;
+      F.rod([0,h,0],[0,h+.074,0],r,r+.003,iron,1.18,12,false);
+    }
+    F.rod([0,1.371,0],[0,1.517,0],1.342,1.304,oak,1,12);
+    F.rod([0,1.513,0],[0,1.601,0],.56,.481,iron,1.16,8);
+    F.rod([0,1.594,0],[0,2.494,0],.181,.181,heart,.97,7);
+    for(let j=0;j<32;j++){
+      const at=i=>[.201*Math.cos(i*PI*.25),1.618+i*.019,.201*Math.sin(i*PI*.25)];
+      F.beam(at(j),at(j+1),.057,bronze,1.06);
+    }
+    for(const s of [-1,1]){
+      for(const q of [-1,1]){
+        F.box(s*1.275,.223,q*1.282,.298,2.152,.296,oak,1.07,.019);
+        for(const y of [.319,1.223,2.059]){
+          F.box(s*1.275,y,q*1.282,.349,.126,.348,iron,1.19);
+          F.box(s*1.275,y+.028,q*1.465,.074,.067,.034,bronze,1.15);
+        }
+        F.beam([s*1.26,1.695,q*1.274],[s*.739,2.281,q*1.274],.142,heart);
+      }
+      F.box(0,2.217,s*1.281,2.99,.209,.321,stave,.89,.027);
+      F.box(s*1.279,2.212,0,.291,.233,2.98,oak,1.07);
+    }
+    F.box(0,2.171,0,.402,.314,2.786,oak,.97);
+    F.beam([-1.412,1.782,.544],[1.412,1.782,-.544],.102,bronze,1.07);
+    for(const side of [-1,1])F.rod([side*1.311,1.782,side*-.503],[side*1.431,1.782,side*-.553],.091,.089,iron,1.21,6);
+  }
+  function floodedColumn(F,m){
+    const l=0x789392,t=0xb1b5a3,d=0x3c545a,verdigris=0x698479;
+    const h=Math.max(2.44,vaultAt(m.x,m.z));
+    F.box(0,.001,0,1.017,.154,1.017,d,1,.022);
+    F.box(0,.155,0,1.055,.084,1.057,l,.91,.017);
+    F.rod([0,.239,0],[0,.375,0],.563,.44,t,.87,10);
+    F.rod([0,.374,0],[0,.439,0],.476,.456,l,1.2,10,false);
+    // The outstanding drum joints and the mossy silt line cast narrow bands.
+    const n=Math.max(2,Math.round((h-.94)/.836)),step=(h-.94)/n;
+    for(let i=0;i<n;i++){
+      const y=.44+step*i,r=.416-.051*i/n;
+      F.rod([0,y,0],[0,y+step,0],r,r-.017,i===0?verdigris:l,.93+.098*(i%3),10,false);
+      F.rod([0,y-.014,0],[0,y+.024,0],r+.011,r+.011,d,1.08,10,false);
+    }
+    const Y=h-.505;
+    F.rod([0,Y-.037,0],[0,Y+.076,0],.396,.442,t,.88,10,false);
+    F.rod([0,Y+.074,0],[0,Y+.254,0],.441,.621,l,.93,10,false);
+    F.box(0,Y+.245,0,1.118,.113,1.126,t,.88,.015);
+    F.box(0,Y+.358,0,1.242,.303,1.237,d,1.11);
+    if(m.extra){
+      for(const y of [.882,1.016])F.rod([0,y,0],[0,y+.031,0],.43,.432,0xa19170,.91,10,false);
+      for(let j=0;j<8;j++){
+        const a=j*PI/4;
+        F.rod([.397*Math.cos(a),1.136,.397*Math.sin(a)],[.357*Math.cos(a),Y,.357*Math.sin(a)],.033,.023,t,.832,4,false);
+      }
+    }
+  }
+  function stele(F,m){
+    const basalt=0x49393b,red=0x884331,bone=0xbfaa84;
+    const height=Math.min(3.38,vaultAt(m.x,m.z)-.23);
+    F.box(0,.001,0,1.996,.241,2.965,basalt,.92,.026);
+    F.box(0,.24,0,1.876,.152,2.819,bone,.85,.025);
+    F.box(0,.39,0,1.711,.222,2.537,basalt,1.15,.016);
+    for(const s of [-1,1]){
+      F.box(0,.594,s*1.098,1.449,.15,.517,bone,.88,.016);
+      F.rod([0,.733,s*1.167],[0,1.124,s*1.167],.142,.296,red,.98,8);
+      F.rod([0,1.121,s*1.167],[0,1.219,s*1.167],.318,.354,bronze,1.04,8);
+      for(let j=-1;j<=1;j++){
+        const Y=1.283+.05*(j+1);
+        F.rod([j*.157,1.216,s*1.167],[j*.157,Y,s*1.167],.062,.056,bone,1.27,6);
+      }
+      F.box(s*.726,.571,0,.167,height-.757,1.834,red,.78,.024);
+      F.box(s*.846,.684,0,.076,height-.981,1.736,basalt,.82);
+      for(const side of [-1,1]){
+        F.box(s*.881,.661,.753*side,.074,height-.948,.063,bone,.96);
+        F.beam([s*.928,1.919,side*.608],[s*.928,.923,0],.096,brass,.99);
+        F.beam([s*.928,1.919,side*.608],[s*.928,Math.min(2.779,height-.221),0],.096,brass,.99);
+        F.beam([s*.928,1.919,side*.321],[s*.928,1.411,0],.067,red,1.07);
+      }
+    }
+    F.box(0,.568,0,1.43,height-.583,1.88,basalt,1.04);
+    F.box(0,height-.238,0,1.883,.104,2.168,bone,.97,.019);
+    F.box(0,height-.132,0,1.982,.145,2.262,basalt,1.12,.025);
+    F.box(0,height+.012,0,1.726,.152,1.981,red,.86,.021);
+  }
+  // Stone voussoirs follow a true ellipse. A low segmental arch over the
+  // channel is deliberately distinct from the tall arcade on the sixth floor.
+  function span(F,r,spring,rise,band,deep,n,col){
+    const at=(a,t)=>[(r+t)*Math.cos(a),spring+(rise+t)*Math.sin(a)];
+    for(let i=0;i<n;i++){
+      const a=i*PI/n,b=(i+1)*PI/n,lock=i===(n-1)/2;
+      const t=lock?-.048:0,g=.008/Math.min(r,rise);
+      F.stone([at(a,t),at(a,band),at(b,band),at(b,t)],-deep/2,deep/2-.032,col,.691);
+      F.stone([at(a+g,t),at(a+g,band),at(b-g,band),at(b-g,t)],deep/2-.037,deep/2+(lock?.052:.018),
+        lock?top:col,lock?1.174:.92+.084*(i%3),.011);
+    }
+  }
+  function yardGate(F,m){
+    const r=m.extra?1:1.5;
+    for(const s of [-1,1]){
+      const x=s*(r+.15);
+      F.box(x,.01,0,.423,2.218,.446,stone,.83,.021);
+      F.box(x,.02,0,.514,.264,.571,stone,1.14,.034);
+      for(const y of [.274,1.705,2.095])F.box(x,y,0,.482,.121,.511,top,.94,.021);
+      F.box(x,2.218,0,.341,.216,.349,top,1.02,.022);
+      F.rod([x,2.429,0],[x,2.736,0],.243,.041,iron,1.23,4);
+      // A folded wrought-iron leaf lies along each jamb. No gate closes the path.
+      const k=s*(r-.04);
+      for(const y of [.131,.687,1.473])F.box(k,y,.38,.051,.056,.897,iron);
+      for(let j=0;j<4;j++){
+        const d=.058+j*.232,h=1.846-.055*j;
+        F.box(k,.119,d,.041,h-.119,.038,iron);
+        F.rod([k,h,d],[k,h+.147,d],.072,.004,iron,1.21,4);
+      }
+    }
+    const a=2.158,b=m.extra?.356:.722;
+    const curve=(j,o)=>{const u=(j-4)*.25;return [u*(r+.108),a+b*(1-u*u)+o,0]};
+    for(let j=0;j<8;j++){
+      F.beam(curve(j,0),curve(j+1,0),.074,iron);
+      F.beam(curve(j,.214),curve(j+1,.214),.047,iron);
+      F.beam(curve(j,.002),curve(j,.248),.034,iron);
+      const [x,y]=curve(j,.208);
+      F.rod([x,y,0],[x,y+.129,0],.054,.003,iron,1.27,4);
+    }
+    wheel(F,0,a+b+.143,.033,.229,.059,.096,bronze,8);
+    F.box(0,a+b-.071,.08,.063,.436,.059,iron);
+    F.box(0,a+b+.147,.082,.241,.058,.063,iron);
+  }
+  function wineRack(m){
+    const nx=0,nz=m.z===11?-1:1,F=shell.frame(m.x,m.z+nz*.5,nx,nz);
+    const exposed=(x,z)=>{const s=z*W+x,i=s+nz*W;
+      return !map[s]&&s!==v.secret&&!v.rubble.has(s)&&i!==v.ladder&&i!==v.goal&&
+        !S.traps?.some(t=>t.x===x&&t.z===z+nz&&t.wy===-nz);
+    };
+    if(!exposed(m.x,m.z))return;
+    const wide=exposed(m.x+1,m.z)&&exposed(m.x-1,m.z);
+    const w=wide?2.151:.915;
+    for(const x of [-.482*w,.482*w])F.box(x,.016,.079,.087,2.192,.166,heart,.96);
+    for(const y of [.094,1.093,2.08])F.box(0,y,.09,w,.101,.179,oak,1.24,.013);
+    for(let i=0;i<2;i++)for(const u of wide?[-.502,.502]:[0]){
+      const y=.637+i*.994,r=wide?.437:.363;
+      F.rod([u,y,-.021],[u,y,.136],r,r*.964,heart,1.07,10);
+      F.rod([u,y,.124],[u,y,.163],r*.95,r*.921,stave,.84+.151*((i+m.x)%3),10);
+      wheel(F,u,y,.148,r,.041,.067,iron,10,PI/10);
+      for(let j=-1;j<2;j++){
+        const v=j*.165+.033,h=Math.sqrt(r*r*.78-v*v);
+        F.plate([[u+v,y-h,.165],[u+v+.017,y-h,.165],[u+v+.017,y+h,.165],[u+v,y+h,.165]],heart,.791);
+      }
+      F.rod([u,y-.2,.161],[u,y-.2,.204],.059,.056,bronze,1.01,6);
+      if(!i)F.box(u,y-.249,.194,.022,.061,.043,iron,1.18);
+    }
+  }
+  function cellarOak(F,m){
+    const x=T(m.x),z=T(m.z);
+    if(map[x+(z-2)*W]||map[x+(z+2)*W])return;
+    F.box(0,2.243,0,3.126,.196,.269,oak,1.21,.016);
+    for(const s of [-1,1]){
+      const k=1.454*s;
+      F.box(k,.061,0,.139,2.194,.263,oak,.88,.015);
+      F.beam([k,1.768,0],[.853*s,2.278,0],.168,stave,.94);
+      F.beam([k,2.039,0],[1.188*s,2.271,0],.064,iron,.98);
+      for(const h of [.178,1.516,1.77,2.254])F.box(k,h,0,.174,.091,.293,iron);
+    }
+  }
+  function footbridge(F,m){
+    const r=m.extra*.5,boards=m.extra===2;
+    // The treads sit below trap and treasure pivots. Thin gaps let the original
+    // floor show through. The abutments and the parapet posts stay in the water.
+    const n=boards?11:7;
+    for(let i=0;i<n;i++){
+      const z=3*((i+.5)/n-.5),s=boards?stave:stone,shade=.713+((i*3+m.z)%5)*.084;
+      F.box(0,-.013,z,2*r-.155,.022,3/n-.024,s,shade);
+      if(boards)for(const d of [-1,1])F.box(d*(r-.163),.009,z,.04,.008,.042,iron,.92);
+    }
+    for(const d of [-1,1]){
+      const x=d*(r+.009);
+      F.box(x,-.297,0,.139,.341,2.979,boards?heart:stone,.813);
+      for(const z of [-1.337,0,1.337]){
+        F.box(x,-.288,z,.113,.84,.114,boards?oak:0x75837b,.96);
+        F.box(x,.519,z,.137,.073,.152,boards?bronze:top,.99,.011);
+      }
+      for(const y of boards?[.447]:[.229,.453])F.box(x,y,0,.086,.061,2.714,boards?oak:steel,1.23);
+      if(boards)for(const k of [-1,1])F.beam([x,.14,0],[x,.48,k*1.268],.049,heart,.98);
+    }
+  }
+  function sluice(F,m){
+    const gate=m.type==='flumeMouth',brick=0x6f7764;
+    for(const s of [-1,1]){
+      F.box(s*1.327,-.417,.031,.279,1.892,.331,brick,.91,.022);
+      for(const y of [.064,1.387])F.box(s*1.33,y,.034,.351,.145,.388,top,.91,.019);
+      F.box(s*1.33,1.515,0,.274,.087,.374,steel,.95);
+    }
+    span(F,1.194,1.562,.717,.292,.317,9,brick);
+    if(gate){
+      F.box(0,-.351,.121,2.389,1.951,.223,iron,.39);
+      for(let j=-5;j<=5;j++){
+        const u=.206*j;
+        F.box(u,-.38,.257,.077,1.956+.691*Math.sqrt(1-(u/1.211)**2),.079,steel,.93);
+      }
+      for(const y of [.17,1.304])F.box(0,y,.305,2.372,.094,.069,iron,1.2);
+    }else{
+      // Ribs rising out of the water terminate in the collectors' curved roof.
+      for(const s of [-1,1])F.beam([s*1.378,1.531,0],[s*1.117,2.61,0],.141,steel,.97);
+      if(m.x===17||m.x===40)for(let k=-3;k<=3;k++){
+        const u=k*.244,h=1.113+.074*((k+4)%3);
+        F.box(u,h,0,.054,2.397-h,.061,iron,1.17);
+        F.rod([u,h,0],[u,h-.152,0],.069,.004,steel,.91,4);
+      }
+    }
+  }
+  function valve(F){
+    for(const sign of [-1,1]){
+      const G=shell.frame(42.5+sign*1.02,11.5,sign,0);
+      wheel(G,0,1.1,.077,.697,.091,.142,bronze,10);
+      for(let i=0;i<6;i++)G.beam([0,1.101,.079],[.648*Math.cos(i*PI/3),1.101+.648*Math.sin(i*PI/3),.079],.068,steel,1.08);
+      G.rod([0,1.1,-.04],[0,1.1,.192],.133,.096,iron,1.08,7);
+      G.rod([.592,1.1,.053],[.592,1.1,.189],.052,.049,stave,1.02,6);
+    }
+  }
+  function arcade(F,m){
+    const r=m.extra*.5,long=m.extra>4,col=0x84938b;
+    const H=vaultAt(m.x,m.z),rise=long?1.298:.705;
+    const spring=Math.max(2.067,Math.min(long?2.359:2.156,H-rise-.383));
+    for(const i of [-1,1]){
+      F.box(r*i,spring-.321,0,1.008,.117,.966,0x435651,.93,.019);
+      F.box(r*i,spring-.205,0,1.123,.133,1.115,top,.91,.026);
+      F.box(r*i,spring-.071,0,.979,.112,.996,col,.94,.016);
+    }
+    span(F,r-.352,spring,rise,long?.339:.294,.519,long?13:9,col);
+    if(long){
+      const high=spring+rise+.301;
+      F.box(0,high,0,6.716,.095,.588,0x597574,1.14);
+      for(const i of [-1,1]){
+        F.box(2.864*i,spring+.084,0,.499,high-spring-.065,.499,0x717e72,.98);
+        F.beam([i*2.7,spring+.58,0],[i*1.851,high-.026,0],.191,0x575955,.917);
+      }
+    }
+  }
+  function ritualGate(F,m){
+    const r=m.extra*.5,red=0x8e4a35,tan=0xb69b77,obsidian=0x403338;
+    for(const s of [-1,1]){
+      const u=s*(r-.022);
+      F.box(u,.051,0,.216,2.082,.398,obsidian,1.13,.027);
+      for(const y of [.032,.288,1.67,1.881])F.box(u,y,0,.291,.122,.494,tan,.889,.018);
+      for(const q of [-1,1]){
+        F.box(u,.391,.215*q,.079,1.287,.038,red,1.21);
+        const point=(x,y)=>[u+x,y,q*.251];
+        F.plate([point(0,.841),point(.136,1.167),point(0,1.524),point(-.136,1.167)],brass,1.24);
+        F.plate([[u,.92,q*.254],[u+.072,1.167,q*.254],[u,1.407,q*.254],[u-.072,1.167,q*.254]],obsidian);
+      }
+      F.beam([s*(r-.107),1.861,0],[s*(r-.612),2.203,0],.216,tan,.95);
+    }
+    F.box(0,2.099,0,2*r+.347,.32,.393,obsidian,.943,.017);
+    for(const h of [2.068,2.339])F.box(0,h,0,2*r+.449,.073,.485,tan,.964);
+    for(const q of [-1,1])for(let i=-2;i<=2;i++){
+      const y=2.224,u=i*.36;
+      F.plate([[u,y-.114,q*.208],[u+.111,y,q*.208],[u,y+.113,q*.208],[u-.111,y,q*.208]],i===0?red:brass,1.14);
+    }
+  }
+  function seal(F){
+    // A flush annular inlay, clear of the active indicator and its cage.
+    const point=(a,r)=>[r*Math.cos(a),.007,r*Math.sin(a)];
+    for(let j=0;j<24;j++){
+      const a=j*PI/12,b=a+PI/12;
+      for(const [r,w] of [[.958,.068],[1.442,.04],[1.566,.082]]){
+        F.plate([point(a,r),point(b,r),point(b,r+w),point(a,r+w)],j%3===0?bronze:top,.91);
+      }
+      if(!(j%2))F.plate([point(a,1.404),point(b,1.404),point((a+b)*.5,1.051)],brass,1.22);
+    }
+  }
+  for(const m of a.marks){
+    const F=shell.frame(m.x,m.z,Math.sin(m.rot),Math.cos(m.rot));
+    if(m.type==='graveUrn')urn(F);
+    else if(m.type==='cellarPress')press(F);
+    else if(m.type==='drownedPillar')floodedColumn(F,m);
+    else if(m.type==='ritualStone')stele(F,m);
+    else if(m.type==='yardGates')yardGate(F,m);
+    else if(m.type==='wineRacks')wineRack(m);
+    else if(m.type==='oakVault')cellarOak(F,m);
+    else if(m.type==='raceBridge')footbridge(F,m);
+    else if(m.type==='sluice'||m.type==='flumeMouth')sluice(F,m);
+    else if(m.type==='gateWheel')valve(F);
+    else if(m.type==='drownedArc')arcade(F,m);
+    else if(m.type==='ritualGate')ritualGate(F,m);
+    else if(m.type==='ritualSeal')seal(F);
+  }
+}
+
+/* ------ cathedral ------ */
+/* Five measured plans. The shell follows surviving masonry, including on the
+   return journey. None of the drawing routines advances the world seed. */
+function roadCathedral(p){
+  const E=-Math.PI*.5, N=0, Wd=-E, Sth=Math.PI;
+  if(p.d===4){
+    // Clay. A cracked comb of galleries is the only straight line through the
+    // old workings. The two paths on either side of the water meet under a lip.
+    p.at(4,25).to(54,10).focus(28,17);
+    p.oval(5,25,3,3).rect(7,24,8,2);
+    p.oval(15,24,4,4).oval(18,26,4,3);
+    p.path([[11,24],[11,18],[8,18],[8,12]],2);
+    p.oval(8,11,5,4).oval(6,8,2,3).rock(8,11,2,2);
+    p.rect(10,9,10,2).rect(13,5,2,5).rect(13,4,4,2);
+    p.oval(20,11,4,4).path([[20,11],[18,16],[15,19],[15,23]],2);
+    p.path([[19,10],[22,6],[27,5],[31,8],[30,12]],2);
+    p.oval(27,6,3,3).rock(25,7,2,1);
+    p.path([[22,12],[25,15],[30,14]],3);
+    p.oval(29,17,9,6).oval(34,14,5,4).oval(24,21,5,4);
+    p.path([[18,25],[22,22]],3);
+    p.void(25,15,7,5,'water').void(29,14,2,2,'water').void(24,16,2,2,'water');
+    p.rock(27,16,2,2).rock(34,16,1,2).rock(26,21);
+    p.path([[18,27],[20,30],[25,31],[29,29],[30,22]],2);
+    p.oval(28,29,4,3).oval(32,28,2,3);
+    // Opposite flanks of the rib are reachable through a sloping fissure or
+    // the two braced mine adits. Short dead headings remain worth inspecting.
+    p.rect(36,12,10,2).rect(41,8,2,5).oval(43,7,4,3);
+    p.rect(35,19,7,2).rect(40,20,2,8).rect(37,26,5,2);
+    p.path([[32,28],[38,27]],2);
+    p.oval(43,23,4,4).oval(47,25,3,5).oval(50,27,4,3);
+    p.rock(45,24,2,2).rock(50,26);
+    p.path([[45,13],[48,16],[47,20],[45,22]],2);
+    p.oval(47,16,3,3).path([[52,27],[55,22],[54,18],[50,15]],2);
+    p.path([[46,6],[50,6],[52,10]],2).oval(53,10,4,4).oval(55,13,2,2);
+    p.path([[49,16],[53,12]],2).rock(51,11);
+    for(const x of [8,11,13])p.mark('adit',x,24.5,E,2);
+    for(const x of [12,16,18])p.mark('adit',x,9.5,E,2);
+    for(const x of [38,41,44])p.mark('adit',x,12.5,E,2);
+    for(const z of [22,25])p.mark('adit',40.5,z,N,2);
+    p.mark('clay',27.5,16.5,0,2).mark('clay',45.5,24.5,0,2).mark('clay',8.5,11.5,0,2);
+    p.lift(12,4,17,6,.87,5).lift(44,4,13,9,1.05,5);
+    p.shot(6,24.6,E,.07).shot(22,18,E,-.08).shot(36,12.5,E,.08).shot(52,12,-.79,.02);
+  }else if(p.d===5){
+    // A basilica set across the crypts. The ambulatory splits before the
+    // vestibule, crosses the nave at the transept, then rejoins behind the apse.
+    p.at(4,17).to(55,17).focus(39,17);
+    p.rect(3,15,6,5).rect(8,16,13,3);
+    p.rect(11,13,7,9).hall(11,13,7,9);
+    for(const z of [15,19])p.rock(14,z);
+    p.rect(21,11,19,13).hall(21,11,19,13);
+    p.rooms[p.rooms.length-1].nave=true;
+    for(const z of [13,21])for(const x of [23,27,33,37]){
+      p.rock(x,z);p.mark('pillar',x,z,z===13?Sth:N);
+    }
+    // Deep, blind votive niches. The existing altar kit finds the four pockets.
+    for(const z of [10,24])for(const x of [25,35])p.rect(x,z,1,1);
+    for(const z of [7,26]){
+      p.rect(13,z,33,2).rect(29,z,3,3);
+      if(z===7)p.rect(29,9,3,2);
+      else p.rect(29,24,3,2);
+    }
+    p.rect(13,8,2,6).rect(13,21,2,6);
+    p.rect(43,8,2,19).rect(39,14,5,1).rect(39,20,5,1);
+    // Individual crypt chambers have a single door. Never use a through
+    // passage as a candidate for the existing locked treasure room.
+    p.room(4,5,6,5).rect(10,8,3,1);
+    p.room(16,2,6,4).rect(18,6,1,1);
+    p.room(25,2,5,3).rect(27,5,1,2);
+    p.room(35,2,7,4).rect(37,6,1,1);
+    p.room(48,5,6,5).rect(45,8,3,1);
+    p.room(5,24,6,6).rect(11,26,2,1);
+    p.room(17,29,7,4).rect(21,28,1,1);
+    p.room(31,30,6,4).rect(34,28,1,2);
+    p.room(47,25,5,6).rect(45,26,2,1);
+    // No door in the altar wall itself. The final guard has room to turn in
+    // the chapter house, with the descent in a short one-ended recess.
+    p.rect(42,13,5,9).rect(46,16,5,3);
+    p.rect(49,13,6,9).hall(49,13,6,9).rect(55,17,1,1);
+    for(const z of [14,20])p.rock(50,z);
+    for(const x of [10,19,47.5])p.mark('vault',x,17,E,3);
+    for(const x of [23,27,33,37])p.mark('nave',x,17,E,7);
+    for(const z of [10,24])p.mark('vault',30,z,z===10?Sth:N,3);
+    p.lift(36,13,4,9,.72,4).lift(50,12,7,11,1.12,5);
+    p.shot(18,17,E,.13).shot(25.5,17,E,.29).shot(34.35,17,E,.035)
+      .shot(26,19.5,2.95,.04).shot(28,8,E,0);
+  }else if(p.d===7){
+    // Geode. Each spoke flares from the central basin into a different cleft.
+    // Two distant return paths skirt the heart without crossing its centre.
+    p.at(4,18).to(55,18).focus(30,18);
+    p.oval(30,18,11,8).oval(30,18,8,9);
+    p.path([[4,18],[9,18],[14,20],[18,17],[24,18]],3);
+    p.oval(6,18,4,3).oval(14,20,4,3);
+    p.path([[38,18],[45,19],[49,16],[55,18]],3);
+    p.oval(54,18,4,4).rock(53,19,1,2);
+    p.path([[24,14],[18,10],[12,7]],3).oval(12,7,5,4);
+    p.path([[10,9],[8,12],[9,18]],2).rock(12,6,2,2);
+    p.path([[29,13],[28,8],[31,4]],3).oval(31,5,4,3);
+    p.path([[34,14],[40,9],[46,5]],3).oval(46,6,5,3);
+    p.path([[49,7],[52,11],[54,16]],2).rock(46,5,1,2);
+    p.path([[24,22],[19,27],[12,30]],3).oval(12,29,5,3);
+    p.path([[32,23],[32,29],[29,31]],3).oval(31,30,4,3);
+    p.path([[32,31],[39,31],[44,28]],2);
+    p.path([[36,22],[41,26],[47,28]],3).oval(47,28,5,4);
+    p.path([[50,27],[55,23],[55,20]],2).rock(47,28,2,1);
+    // A shattered ring, with three broad breaks for the radial routes.
+    p.void(26,15,3,5,'pit').void(28,14,3,2,'pit');
+    p.void(32,17,3,5,'pit').void(30,21,3,2,'pit');
+    p.rock(29,17,3,3).mark('prism',30,18,0,3);
+    for(const [x,z,r] of [[22,17,1],[37,15,1],[29,24,1],[26,12,1],[39,20,1],[30,6,1],[16,28,1]]){
+      p.rock(x,z);p.mark('prism',x,z,0,r);
+    }
+    for(const [x,z] of [[12.5,6.5],[46,5.5],[47.5,28]])p.mark('comb',x,z);
+    p.lift(7,3,10,7,1.2,6).lift(43,3,8,6,.8,4).lift(48,25,7,7,.98,5);
+    p.shot(20,18,E,.09).shot(24,19,E,.17).shot(31,24,N,.18).shot(49,17,E,.04);
+  }else if(p.d===9){
+    // A furnace island over the fault. The narrow, direct span is exposed.
+    // Broad upper and lower crossings have offset landings and iron headframes.
+    p.at(4,18).to(55,17).focus(29,17);
+    p.void(17,5,26,26,'lava').void(15,10,2,14,'lava').void(43,13,2,8,'lava');
+    p.oval(6,18,4,4).rect(7,17,9,3);
+    p.rect(10,12,5,12).oval(12,9,5,4).oval(12,26,5,5);
+    p.rock(12,15,2,2).rock(11,23,2,1);
+    p.path([[11,8],[6,6],[4,10],[5,16]],2).oval(6,7,3,3);
+    p.rect(4,24,6,2).rect(4,20,2,6).oval(6,28,4,4);
+    p.rect(26,11,8,14).rect(24,15,12,6);
+    p.rect(25,12,10,12).rock(28,16,4,4);
+    p.rock(26,12).rock(33,23);
+    p.rect(14,8,15,2).rect(27,9,2,3);
+    p.rect(15,18,10,1);
+    p.rect(15,26,14,2).rect(27,24,2,3);
+    p.rect(33,13,13,1).rect(33,22,12,2);
+    p.rect(43,9,6,4).rect(45,11,5,13).rect(43,21,5,7);
+    p.oval(47,8,5,4).oval(47,26,5,5);
+    p.path([[47,9],[53,7],[55,12],[54,16]],2);
+    p.oval(54,17,3,4).rect(49,16,5,3);
+    p.path([[50,26],[54,24],[55,19]],2);
+    p.rock(47,13,2,1).rock(48,21,2,1).rock(46,25,1,2);
+    for(const [x,z] of [[21,6],[19,12],[23,22],[35,9],[39,16],[37,27]]){
+      p.rock(x,z,2,2);p.mark('stack',x+.5,z+.5,0,2);
+    }
+    p.mark('kiln',29.5,17.5,0,4);
+    for(const [x,z,w] of [[16.5,8.5,2],[24.5,8.5,2],[16.5,18,1],[23.5,18,1],
+                            [16.5,26.5,2],[25.5,26.5,2],[34.5,13,1],[43.5,13,1],
+                            [34.5,22.5,2],[42.5,22.5,2]])p.mark('frame',x,z,E,w);
+    p.lift(26,11,8,14,1.17,6).lift(50,15,8,6,.67,4);
+    p.shot(14,18,E,-.04).shot(19.2,8.5,E,-.12).shot(24.68,17.63,E,.118)
+      .shot(35,22.5,E,-.12).shot(40,13,Wd,-.06);
+  }else if(p.d===10){
+    // Last procession. A broken screen hides the long axis in the first hall.
+    // The flanks offer another way around the ravine. Only the original gate
+    // reaches the Keeper's 13 by 9 chamber beyond the final threshold.
+    p.at(4,18).focus(43,18);
+    p.void(17,9,11,19,'pit');
+    p.rect(3,15,6,7).rect(8,17,5,3);
+    p.rect(10,12,7,13).hall(10,12,7,13).rock(13,17,2,3);
+    p.rect(16,17,14,3);
+    p.rect(12,7,3,6).rect(12,24,3,6);
+    p.rect(13,6,20,3).rect(13,28,20,3);
+    p.rock(18,6,2,1).rock(25,8,2,1).rock(23,28,2,1).rock(16,30,2,1);
+    p.room(4,5,6,5).rect(10,7,2,1);
+    p.room(5,27,5,5).rect(10,29,2,1);
+    p.room(19,2,5,3).rect(21,5,1,1);
+    p.room(26,32,6,3).rect(29,31,1,1);
+    p.room(36,4,6,5).rect(33,7,3,1);
+    p.room(36,27,6,5).rect(33,29,3,1);
+    p.rect(30,8,3,21).rect(28,12,13,13).hall(28,12,13,13);
+    for(const z of [14,22])for(const x of [30,34,38]){
+      p.rock(x,z);p.mark('ward',x,z,z===14?Sth:N);
+    }
+    p.rect(41,16,2,5).rect(43,18,1,1);
+    for(const x of [9,16.79,27.23,41])p.mark('portal',x,18,E,3);
+    for(const x of [18,22,26])p.mark('span',x,18,E,3);
+    p.mark('screen',13.5,18,0,2);
+    p.lift(12,6,5,25,.75,4).lift(29,11,11,15,1.33,5);
+    p.shot(6,18,E,.09).shot(15.7,18,E,.1).shot(24,18,E,.08)
+      .shot(35,18,E,.04).shot(42,18,E,.08);
+  }
+  // The actual wall remains solid to movement. Reserve sculpted faces from
+  // tunnelling and the wall-mounted tips of dart traps.
+  p.a.catPiers={};
+  for(const t of p.a.marks){
+    const bounds=roadCoreBounds(t);
+    if(!bounds)continue;
+    const [x,z,w,h]=bounds;
+    for(let i=0;i<w;i++)for(let j=0;j<h;j++)p.a.catPiers[x+i+(z+j)*W]=true;
+  }
+}
+function roadCoreBounds(t){
+  if(t.type==='screen')return [13,17,2,3];
+  if(t.type==='comb')return t.x<20?[12,6,2,2]:t.x===46?[46,5,1,2]:[47,28,2,1];
+  if(!['pillar','ward','prism','stack','clay','kiln'].includes(t.type))return null;
+  const r=t.extra||1;
+  return [t.x-(r-1)/2,t.z-(r-1)/2,r,r];
+}
+function roadCathedralPier(s){
+  return !!S?.arch?.catPiers?.[s];
+
+}
+
+// A chapel is part of the building, the prayer still belongs to the roll.
+// Keep the special-room list unchanged in size. Graves, libraries and prisons
+// retain their normal seats. Neither the deal altar nor a cache can replace
+// the back wall of the sanctuary.
+function roadNave(){
+  return S.depth===5&&S.arch?.d===5&&S.arch.rooms?.find(r=>r.nave);
+}
+function roadSeatChapel(){
+  const r=roadNave();
+  if(!r)return;
+  const chapel=S.special.find(sp=>sp.kind==='chapel');
+  if(chapel){
+    if(chapel.r!==r)delete chapel.r.special;
+    chapel.r=r;
+  }
+  r.special='chapel';
+  // Reserve only the altar, its two candle stands and the stone pockets.
+  for(const z of [16,17,18])S.reserved.add(z*W+39);
+  for(const z of [10,24])for(const x of [25,35])S.reserved.add(z*W+x);
+}
+function roadFurnishChapel(){
+  const r=roadNave();
+  if(!r)return;
+  for(const z of [16,17,18])S.reserved.delete(z*W+39);
+  if(!S.special.some(sp=>sp.kind==='chapel'))FURNISH.chapel({r,stoneOnly:true});
+}
+
+// A pier occupies precisely the old wall cell. A narrow, opaque core continues
+// to cast shadows. Opening the roof's temporary air mask draws the ceiling over
+// the clipped corners, without changing exploration, movement or projectiles.
+function roadPierCores(v,air){
+  const a=S.arch;
+  if(!a||![4,5,7,9,10].includes(a.d))return;
+  const cells=new Map(),m4=new THREE.Matrix4(),live=v.cathedral=new Set();
+  for(const t of a.marks){
+    const {x,z,type}=t;
+    let r;
+    if(type==='pillar'||type==='ward')r=1;
+    else if(type==='prism'||type==='clay'||type==='stack')r=t.extra;
+    else continue;
+    const dx=x-(r-1)/2,dz=z-(r-1)/2,ids=[];
+    for(let i=0;i<r;i++)for(let j=0;j<r;j++)ids.push((dz+i)*W+dx+j);
+    if(ids.some(s=>air[s]||s===v.secret||v.rubble.has(s)))continue;
+    live.add(t);
+    for(const s of ids){air[s]=1;cells.set(s,t)}
+  }
+  if(!cells.size)return;
+  wallList.forEach((s,i)=>{
+    if(!cells.has(s))return;
+    const t=cells.get(s),n=t.extra||1;
+    const x=t.x+(s%W-t.x)*.59,z=t.z+((s/W|0)-t.z)*.59,high=t.type==='prism'?.33:1;
+    walls.setMatrixAt(i,m4.makeScale(n===1?.49:.59,high,n===1?.49:.59).setPosition(x,0,z));
+  });
+  walls.instanceMatrix.needsUpdate=true;
+  v.facades=v.facades.filter(f=>!cells.has(f.s));
+  v.dressed=cells;
+}
+function roadCathedralArt(v,a){
+  if(v.depth!==a.d)return;
+  // Local +d points towards the arriving pilgrim, +u across the opening.
+  const frame=(m,b=false)=>(b?v.ink:v.shell).frame(m.x,m.z,Math.round(Math.sin(m.rot)),Math.round(Math.cos(m.rot)));
+  const live=t=>v.cathedral?.has(t);
+  for(const m of a.marks){
+    const {type,x,z,extra:n}=m;
+    switch(type){
+      case 'adit':roadAdit(frame(m),x,z,n);break;
+      case 'clay':if(live(m))roadClay(frame(m),x,z);break;
+      case 'pillar':if(live(m))roadColumn(frame(m),x,z,false);break;
+      case 'ward':if(live(m))roadColumn(frame(m),x,z,true);break;
+      case 'nave':roadDressedArch(frame(m),n/2,1.77,2.38,.35,.48,0xb7aa92,15);break;
+      case 'vault':roadCryptDoor(frame(m),n/2,x,z);break;
+      case 'prism':if(live(m))roadCrystal(frame(m),frame(m,true),x,z,n);break;
+      case 'comb':roadComb(frame(m),frame(m,true),x,z);break;
+      case 'stack':if(live(m))roadFireStack(frame(m),frame(m,true),x,z);break;
+      case 'kiln':roadHearth(v,x,z);break;
+      case 'frame':roadForgeGate(frame(m),frame(m,true),x,z,n);break;
+      case 'portal':roadJudgement(frame(m),frame(m,true),x,z);break;
+      case 'span':roadBlackSpan(frame(m),frame(m,true),x,z);break;
+      case 'screen':roadSeal(v,x,z);break;
+    }
+  }
+  if(a.d===5)roadCanopy(v);
+  if(a.d===10)roadKingRoad(v);
+  v.cathedral=v.dressed=null;
+}
+
+// Clamps, split knees and narrow-gauge sills mark the dressed faces of the mine.
+function roadAdit(F,x,z,w){
+  const wood=0x9a6540,end=0xc79051,iron=0x675449,coal=0x3e3028;
+  const h=2.07+(Math.floor(x+z)%3)*.035;
+  F.box(0,h,0,w+.28,.235,.284,wood,1.13,.027);
+  F.box(-.05,h+.22,-.064,w+.19,.091,.224,end,.86);
+  for(const s of [-1,1]){
+    const a=s*(w/2-.053);
+    F.beam([a+.057*s,-.043,.034],[a,h+.06,0],.193,wood,1.13);
+    F.beam([a,1.508,.003],[a-.54*s,h+.022,.003],.151,end,.87);
+    F.box(a,.007,0,.235,.21,.268,coal,1.19,.019);
+    for(const y of [.23,1.369,h+.012]){
+      F.box(a,y,0,.24,.097,.308,iron,1.19,.014);
+      for(const d of [-1,1])F.box(a,y+.024,d*.163,.056,.043,.037,coal,.93);
+    }
+    F.box(a-.187*s,h+.03,.149,.066,.15,.018,iron,.92);
+    for(const t of [-1,1])F.box(a+.093*s,h+.12+.041*t,0,.05,.024,.308,end,1.12);
+  }
+}
+// A corrugated clay column. Flow bands narrow halfway up the column and
+// broaden again near the roof where the original seam splits in two.
+function roadClay(F,x,z){
+  const y=vaultAt(x,z),clay=[0x865036,0xcb8853,0x84472f,0xa5603d,0xc48557,0x925434];
+  let prev;
+  for(const [j,[h,r,o]] of [[-.042,1.08,-.09],[.24,1.09,-.048],[.37,1.124,.016],
+                   [.91,.994,.072],[1.14,1.02,.08],[1.25,1.07,.06],[1.91,.939,.018],
+                   [2.26,1.085,-.021],[y-.21,1.33,-.105],[y+.74,1.66,-.14]].entries()){
+    const ring=[];
+    for(let i=0;i<12;i++){
+      const a=i*Math.PI/6,f=hash3(i,x,z+j),R=r*(.99+.106*hash3(i,x,z));
+      ring.push([R*Math.cos(a)+o,h+f*.092,R*Math.sin(a)-.22*o,.91+f*.23]);
+    }
+    if(prev)F.link(prev,ring,clay[(j-1)%6],1.22);
+    prev=ring;
+  }
+  for(const s of [-1,1])for(const i of [0,1,2]){
+    const A=(i/3-.54)*1.64,u=s*1.04*Math.cos(A),d=1.04*Math.sin(A);
+    const h=2.04+hash3(i,x,z+s)*.58;
+    F.rod([u*1.062,y+.24,d*1.206],[u*1.36,h+.35,d*1.37],.31,.17,0xa56440,1.19,5);
+    F.rod([u*1.36,h+.355,d*1.37],[u*1.44,h,d*1.48],.17,.029,0xe89c68,.99,5);
+  }
+}
+
+// A round-headed freestanding arch with thick intrados and a raised key.
+// Open joints receive a continuous recessed band. No straight lintel intrudes
+// into the centre of the opening. The nave, porch and aisles share this curve.
+function roadDressedArch(F,run,rise,spring,band,width,color,n=9){
+  const a=(i,r)=>[(run+r)*Math.cos(i),spring+(rise+r)*Math.sin(i)],w=width/2;
+  for(let j=0;j<n;j++){
+    const u=j*PI/n,v=(j+1)*PI/n,g=.011/run,lock=j===(n-1)/2;
+    const cut=lock?-.083:.013,outer=band+(lock?.067:.003),l=lock?1.34:[1.02,1.21,.93,1.13,.97][j%5];
+    const wedge=(u,v,r,R)=>[a(u,r),a(u,R),a(v,R),a(v,r)];
+    F.stone(wedge(u,v,.047,band-.037),-.78*w,.76*w,color,.66);
+    F.stone(wedge(u+g,v-g,cut,outer),-w-(lock?.061:0),w+(lock?.061:0),color,l,.025);
+  }
+}
+function roadColumn(F,x,z,dark){
+  const clay=dark?0x8c6561:0xb6ac9c,rim=dark?0xcf8853:0x938271,heel=dark?0x643e47:0x746e6d;
+  const h=vaultAt(x,z)+.26;
+  for(const [y,t,r,c] of [[-.016,.171,.722,heel],[.16,.237,.659,clay],[.239,.37,.584,rim],
+      [.362,.493,.553,clay],[.49,1.46,.501,clay],[1.452,1.496,.505,heel],
+      [1.49,2.04,.504,clay],[2.028,2.139,.548,rim],[2.132,2.34,.602,clay],[2.325,2.448,.7,rim],[2.444,h,.576,heel]]){
+    F.rod([0,y,0],[0,t,0],r,r,c,1.08,8,false);
+  }
+  for(let i=0;i<4;i++){
+    const c=Math.cos(i*PI/2),s=Math.sin(i*PI/2);
+    F.rod([c*.424,.348,s*.424],[c*.424,2.17,s*.424],.143,.127,dark?rim:clay,1.26,6,false);
+    F.rod([c*.424,2.155,s*.424],[c*.424,2.321,s*.424],.119,.231,dark?heel:rim,1.21,6);
+  }
+}
+function roadCryptDoor(F,run,x,z){
+  const c=0xb3a491,h=vaultAt(x,z),rise=Math.min(.99,Math.max(.463,h-2.23));
+  roadDressedArch(F,run,rise,1.925,.303,.448,c,9);
+  for(const s of [-1,1]){
+    const u=(run+.074)*s;
+    F.box(u,.012,0,.271,1.902,.487,c,.98,.019);
+    for(const y of [.038,.25,1.716])F.box(u,y,0,.353,.169,.557,0xb6a48c,1.12,.021);
+  }
+}
+function roadCanopy(v){
+  const c=0xac9f87,brass=0xc59251,iron=0x554435;
+  for(const z of [13,21])for(const [x,w] of [[25,3],[30,5],[35,3]]){
+    const F=v.shell.frame(x,z,0,z===13?1:-1);
+    roadDressedArch(F,w/2,w===5?1.57:1.04,2.365,.29,.45,c,w===5?11:9);
+  }
+  // The crossing has diagonally opposed ribs, springing from actual piers.
+  for(const dx of [-1,1])for(const dz of [-1,1]){
+    const F=v.shell.frame(30,17);
+    const at=t=>[dx*3*(1-t),2.374+1.984*Math.sin(PI*.5*t),dz*4*(1-t)];
+    for(let i=0;i<5;i++)F.beam(at(i/5),at((i+1)/5),.155,c,1.09);
+  }
+  const F=v.shell.frame(30,17),B=v.ink.frame(30,17);
+  // A twelve-light wheel hangs over the crossing. It is an opaque iron object
+  // with small wax stubs and four live wicks. No new point light is needed.
+  F.rod([0,4.10,0],[0,4.71,0],.293,.362,c,1.14,8);
+  F.rod([0,3.535,0],[0,4.12,0],.045,.047,iron,1.27,5);
+  for(let i=0;i<12;i++){
+    const t=i*PI/6,p=(t,y,r=1.029)=>[r*Math.cos(t),y,r*Math.sin(t)];
+    F.beam(p(t,2.562),p(t+PI/6,2.562),.124,iron,1.22);
+    F.beam(p(t,2.652),p(t+PI/6,2.652),.05,brass,1.36);
+    F.rod(p(t,2.646),p(t,2.738),.088,.114,brass,1.39,6);
+    F.rod(p(t,2.727),p(t,2.886+.053*(i%2)),.051,.045,0xffdb9c,1.43,6);
+    if(i%3===0)B.rod(p(t,2.867),p(t+.027,3.034),.039,.002,0xffc478,1.07,5);
+    if(i%3===1)F.rod(p(t,2.587,.95),p(t,3.68,.042),.028,.028,iron,1.31,5);
+  }
+  for(const x of [23,37])for(const s of [-1,1]){
+    vaultBanner(v,x,17+s*3.455,0,-s,2.32,1.876,.741,0x8b2f32);
+  }
+}
+
+// A crystal is built from flat growth planes, interrupted by translucent-looking
+// strata and thin internal glints. Only a few broken arrises actually glow.
+function roadFacet(F,B,foot,head,r,c,phase,spark){
+  const ring=(q,t)=>Array.from({length:6},(_,i)=>{
+    const a=phase+i*PI/3;
+    return [q[0]+Math.cos(a)*t,q[1],q[2]+Math.sin(a)*t];
+  });
+  const a=ring(foot,r),b=ring(head,r*.78),sign=Math.sign(head[1]-foot[1]);
+  const tip=[head[0]+r*.38,head[1]+sign*r*1.417,head[2]+r*.1];
+  const mix=(p,q,t)=>p.map((x,j)=>x+(q[j]-x)*t);
+  for(let i=0;i<6;i++){
+    const j=(i+1)%6,L=[1.17,.92,1.39,.72,.95,1.54][i];
+    F.plate([a[i],a[j],b[j],b[i]],c,L);
+    F.plate([b[i],b[j],tip],c,L*1.26);
+    if(!spark||i%3===0)continue;
+    const edge=(u,t)=>{
+      const p=mix(mix(a[i],a[j],u),mix(b[i],b[j],u),t);
+      const n=phase+(i+.5)*PI/3;
+      return [p[0]+.004*Math.cos(n),p[1],p[2]+.004*Math.sin(n)];
+    };
+    if(i===2||i===5){
+      B.plate([edge(0,.17),edge(.173,.418),edge(.114,1),edge(0,1)],0x76ceff,.69);
+      B.plate([edge(0,1),edge(.98,1),tip],0x73bcff,.52);
+      if(r>.5){
+        B.plate([edge(.184,.164),edge(.776,.851),edge(.343,.889)],0x5ca7ed,.41);
+        B.plate([edge(.34,.925),edge(.94,.988),edge(.343,.963)],0xb1f4ff,.94);
+      }
+    }else{
+      const k=i===1?.37:.64;
+      B.plate([edge(.08,k),edge(.92,k+.073),edge(.47,k+.096)],0x8ddbef,.34);
+    }
+  }
+}
+function roadCrystal(F,B,x,z,n){
+  const h=vaultAt(x,z),big=n>1,scale=n*.5,rock=0x5b4b77;
+  // The matrix breaks into tilted, fluted faces around a darker core. The
+  // violet rind thickens wherever a new prism emerges through the basalt.
+  F.rod([0,-.053,0],[0,.885,0],scale*1.046,scale*.821,rock,1.22,8);
+  for(let i=0;i<8;i++){
+    const a=PI*i/4,t=hash3(i,x,z+11),r=scale*(.735+.164*t),u=Math.cos(a)*r,d=Math.sin(a)*r;
+    const h=.319+.513*t,R=scale*.397;
+    F.rod([u,-.076,d],[u*.95,h,d*.96],R*1.12,R,0x413b63,1.31,5);
+    F.rod([u*.95,h,d*.96],[u*.794,h+.167,d*.821],R,R*.831,0x7d74b4,1.21,5);
+    if(big)roadFacet(F,B,[u*.875,h-.071,d*.891],[u*1.13,h+.35+.27*t,d*1.17],
+      .136+.04*t,0x729ed0,a*.632,i%2===0);
+  }
+  const c=[0x7187c2,0x707ecd,0x628fba,0x927ac0,0x4780ad];
+  const r=big?.854:.327;
+  roadFacet(F,B,[0,.64,0],[-r*.493,big?3.29:2.08,.063],r,0x78bddd,1.61,true);
+  for(let i=0;i<(big?11:5);i++){
+    const a=i*2.39,t=hash3(i,x,z),d=big?.87+.19*t:.32;
+    const u=d*Math.cos(a),w=d*Math.sin(a),s=big?.224+.21*t:.109+.051*t;
+    const y=big?1.143+1.641*t:.673+.77*t;
+    roadFacet(F,B,[u*.716,.242,w*.716],[u*1.29,y,w*1.29],s,c[i%5],i*.31,i%3!==0);
+  }
+  if(big)for(let i=0;i<7;i++){
+    const a=i*2*PI/7,p=Math.cos(a),q=Math.sin(a);
+    roadFacet(F,B,[2.13*p,h+.94,2.13*q],[p*1.73,Math.max(3.47,h-1.11-hash3(i,x,z)*1.12),q*1.73],
+      .32+.092*(i%3),c[i%5],a,i%2===0);
+  }
+}
+function roadComb(F,B,x,z){
+  const H=vaultAt(x,z);
+  for(const s of [-1,1])for(let i=-1;i<=1;i++){
+    const u=s*(x===46?.46:.91),d=i*.34;
+    roadFacet(F,B,[u*.8,H+.391,d],[u*1.52,Math.max(2.61,H-.758-.351*i),d*1.68],
+      .223,0x816594,s*.79,i===0);
+  }
+}
+
+// Fired ore. Headframes embrace the banks and tie into a pair of curving
+// chains alongside each crossing. The top rail is deliberately low. It never
+// runs along the approach, nor does it enclose a bridge landing.
+function roadForgeGate(F,B,x,z,n){
+  const stone=0x76504a,steel=0xb4805e,coal=0x35282e,r=n/2+.065,h=n===1?2.36:2.76;
+  for(const s of [-1,1]){
+    const u=s*r;
+    F.rod([u,-.157,0],[u,.39,0],.213,.152,stone,1.26,6);
+    F.box(u,.323,0,.187,h-.33,.219,coal,1.31);
+    F.beam([u,1.67,.003],[s*.227,h+.016,.003],.135,steel,.95);
+    for(const y of [.403,.836,1.562,h-.196]){
+      F.box(u,y,.009,.246,.112,.268,steel,1.24,.014);
+      F.rod([u,y+.055,-.155],[u,y+.055,.164],.034,.042,coal,1.12,6);
+    }
+    F.box(u,h+.165,0,.173,.206,.217,stone,1.07);
+    B.box(u,h+.19,.113,.083,.061,.008,0xff6826,.71);
+  }
+  F.box(0,h,0,n+.686,.211,.284,stone,1.26,.023);
+  F.box(0,h+.179,0,n+.597,.079,.297,coal,1.25);
+  F.stone([[-.149,h+.085],[0,h-.172],[.149,h+.085],[0,h+.297]],-.191,.193,steel,1.27,.013);
+  for(const d of [-.201,.201])B.plate([[0,h-.106,d],[-.049,h+.063,d],[0,h+.142,d],[.049,h+.063,d]],0xff7632,.94);
+}
+function roadFireStack(F,B,x,z){
+  const H=vaultAt(x,z),q=hash3(x,z,66),c=0x714449;
+  F.rod([0,-.19,0],[0,H+.86,0],.968,.73,0x4c3336,1.09,7);
+  for(let i=0;i<7;i++){
+    const a=i*2*PI/7,p=.739*Math.cos(a),w=.739*Math.sin(a),u=hash3(x,i,z);
+    const y=1.56+u*(H-1.48),s=.381+.051*q;
+    F.rod([p,-.07,w],[p,y,w],s,s,c,.98+.271*(i%3),6);
+    B.rod([p,y-.21,w],[p,y-.17,w],s+.004,s+.004,0xff6524,.71,6,false);
+    F.rod([p,y,w],[p*.935,y+.137,w*.935],s,s*.872,0x844a43,.91,6);
+  }
+}
+function roadHearth(v,x,z){
+  const soot=0x2d1f24,fire=0x934536,metal=0xa86545,cut=0x875a50;
+  for(const [nx,nz] of [[-1,0],[1,0],[0,-1],[0,1]]){
+    const U=x+nx*1.995,V=z+nz*1.995;
+    const F=v.shell.frame(U,V,nx,nz),B=v.ink.frame(U,V,nx,nz);
+    const wide=nx!==0;
+    F.box(0,.015,.059,3.892,.306,.174,soot,1.43,.027);
+    for(const s of [-1,1]){
+      const u=s*1.38;
+      F.box(u,.274,.087,.688,2.493,.19,cut,1.05,.021);
+      F.box(u,.318,.183,.21,2.453,.098,metal,1.04,.015);
+      for(const h of [.31,.656,1.76,2.411])F.box(u,h,.136,.864,.154,.232,soot,1.27,.013);
+    }
+    // A recessed door of alternating hot firebrick with a narrow iron grate.
+    F.box(0,.313,.057,2.15,1.026,.117,soot,1.26);
+    for(let i=0;i<9;i++){
+      const a=i*PI/9,b=(i+1)*PI/9;
+      const Q=(u,r)=>[r*Math.cos(u),1.25+r*.66*Math.sin(u),.124];
+      F.plate([[0,1.25,.124],Q(a,1.04),Q(b,1.04)],soot,1.15);
+      if(wide)B.plate([[0,1.25,.129],Q(a,.978),Q(b,.978)].map(q=>[q[0],q[1],.13]),0xe8451b,.64);
+    }
+    if(wide){
+      B.plate([[-1,.381,.13],[1,.381,.13],[1,1.259,.13],[-1,1.259,.13]],0xeb3c11,.82);
+      for(let i=0;i<12;i++){
+        const u=(i-5.5)*.164,k=hash3(i,x,nx);
+        B.plate([[u-.096,.395,.139],[u+.104,.395,.139],[u+.073,.81+k*.55,.141]],0xffb335,.921+.168*k);
+      }
+    }
+    for(let i=-5;i<=5;i++){
+      const h=1.256+.66*Math.sqrt(1-i*i*.035);
+      F.box(.186*i,.317,.166,.074,h-.313,.075,soot,1.31,.011);
+    }
+    for(const h of [.43,1.082])F.box(0,h,.195,2.07,.124,.057,metal,.91);
+    roadDressedArch(F,1,.629,1.25,.282,.471,fire);
+    F.box(0,2.427,.118,3.905,.229,.226,soot,1.21,.028);
+    for(const s of [-1,1])F.box(.681*s,2.668,.017,.527,1.74,.22,cut,1.1,.029);
+  }
+  for(const [x0,x1,Z,n] of [[16.5,24.5,8.5,2],[16.5,23.5,18,1],[16.5,25.5,26.5,2],[34.5,43.5,13,1],[34.5,42.5,22.5,2]]){
+    const F=v.shell.frame(x0,Z);
+    for(const side of [-1,1]){
+      const d=(n*.5+.072)*side;
+      const at=t=>[(x1-x0)*t,.896-.421*Math.sin(PI*t),d];
+      for(let i=0;i<8;i++){
+        const p=at(i/8),q=at((i+1)/8);
+        F.rod(p,q,.021,.022,0x9a6242,1.16,5,false);
+        if(i>0&&i%2===0)F.box(p[0],p[1]-.041,d,.101,.082,.078,metal,1.21);
+      }
+    }
+  }
+}
+
+// An eclipse carved on the first screen foreshadows the blind end of the
+// existing arena. Tall wedges narrow toward the original portcullis.
+function roadSeal(v,x,z){
+  const iron=0x613b40,red=0x88393c,copper=0xc58a5b,seal=0x3e2734;
+  for(const s of [-1,1]){
+    const F=v.shell.frame(x+s,z,s,0),B=v.ink.frame(x+s,z,s,0);
+    F.box(0,.01,.093,2.978,.249,.209,iron,1.26,.029);
+    F.box(0,.251,.079,2.831,.095,.197,copper,1.03,.011);
+    F.box(0,.346,.058,2.769,1.831,.149,seal,1.16,.021);
+    for(const t of [-1,1]){
+      const u=t*1.229;
+      F.box(u,.323,.147,.289,1.957,.164,red,1.22,.013);
+      F.box(u,.396,.242,.085,1.789,.032,copper,1.29);
+      F.box(u,2.193,.157,.451,.19,.238,iron,1.17,.017);
+    }
+    const p=(a,r)=>[r*Math.cos(a),1.277+r*Math.sin(a)];
+    for(let i=0;i<16;i++){
+      const a=i*PI/8,b=a+PI/8,q=(a+b)*.5;
+      F.stone([p(a,.531),p(a,.646),p(b,.646),p(b,.531)],.129,.187,copper,1.09+.137*(i%3),.007);
+      F.stone([p(a,.675),p(q,i%2?.748:.89),p(b,.675)],.129,.199,red,1.37);
+      if(i%4!==1)B.plate([p(a,.483),p(a,.501),p(b,.501),p(b,.483)].map(([u,y])=>[u,y,.14]),0xfc6533,.54);
+    }
+    F.box(0,2.224,.073,2.908,.164,.189,iron,1.22,.017);
+  }
+}
+function roadJudgement(F,B,x,z){
+  const last=x>=40,r=last?2.54:1.55,h=vaultAt(x,z),rise=Math.max(.31,Math.min(last?.95:1.31,h-2.27));
+  const stone=0x835259,rim=0xc6885e,hook=0x572f42;
+  // Converging, angular corbels, alternating bands of red and black stone.
+  for(const side of [-1,1]){
+    const u=(r+.087)*side;
+    F.box(u,.01,0,.323,2.138,.524,stone,1.17,.018);
+    for(const y of [.04,.271,1.82])F.box(u,y,0,.477,.168,.553,hook,1.27,.023);
+    for(const face of [-1,1])F.box(u,.424,face*.271,.079,1.361,.052,rim,1.32);
+    for(let i=0;i<5;i++){
+      const at=(t,b)=>[r*side*(1-t),1.979+rise*(.42*t+.58*Math.sin(t*PI*.5))+b];
+      const a=i/5,b=(i+1)/5;
+      F.stone([at(a,0),at(a,.353),at(b,.353),at(b,0)],-.314,.325,i%2?stone:hook,1.18,.023);
+      F.stone([at(a,.067),at(a,.116),at(b,.116),at(b,.067)],.327,.356,rim,1.18);
+    }
+  }
+  const top=1.979+rise;
+  F.stone([[0,top-.176],[.224,top+.141],[.128,top+.422],[-.128,top+.422],[-.224,top+.141]],-.354,.395,rim,1.22,.032);
+  B.plate([[0,top-.057,.401],[.068,top+.127,.401],[0,top+.276,.401],[-.068,top+.127,.401]],0xfd7556,.68);
+}
+function roadBlackSpan(F,B,x,z){
+  const brown=0x805451,dark=0x4d3344,brass=0xc08d60;
+  for(const s of [-1,1]){
+    // The stems occupy the void just outside the original walkable edge.
+    const u=s*1.63,h=x===22?1.494:1.114;
+    F.rod([u,-1.839,0],[u,.307,0],.217,.252,dark,1.23,6);
+    F.rod([u,.303,0],[u,h,0],.209,.156,brown,1.17,6);
+    F.rod([u,.367,0],[u,.468,0],.245,.24,brass,1.17,6,false);
+    F.rod([u,h-.092,0],[u,h+.063,0],.159,.27,brass,1.19,6);
+    F.rod([u,h+.053,0],[u,h+.117,0],.244,.228,dark,1.19,6);
+    for(let i=-1;i<=1;i++){
+      const t=u+i*.126;
+      F.rod([t,h+.107,0],[t+i*.061,h+.35+.16*(i===0),0],.095,.003,brass,1.13,5);
+    }
+    B.rod([u,h+.101,.091],[u+.034,h+.427,.123],.059,.002,0xec4523,.94,5);
+    if(x===26)continue;
+    for(let i=0;i<6;i++){
+      const pt=t=>[u,.738-.31*Math.sin(t*PI),4*t];
+      F.rod(pt(i/6),pt((i+1)/6),.028,.028,brass,1.12,5,false);
+    }
+  }
+}
+function roadKingRoad(v){
+  const iron=0x623b4c,copper=0xbf755a;
+  // Triangular braces and banners along the two high side aisles.
+  for(const z of [14,22]){
+    const s=z===14?1:-1;
+    for(const x of [30,34,38]){
+      const F=v.shell.frame(x,z,0,s);
+      for(const sign of [-1,1]){
+        F.beam([.329*sign,2.215,0],[1.613*sign,3.349,0],.249,iron,1.38);
+        F.beam([.325*sign,2.164,.092],[1.629*sign,3.32,.092],.06,copper,1.34);
+      }
+      F.beam([0,2.278,.316],[0,3.604,2.493],.264,iron,1.38);
+      F.beam([0,3.604,2.493],[0,3.726,4.004],.264,iron,1.13);
+      vaultBanner(v,x,z+.474*s,0,s,2.363,1.984,.685,0x9f273b);
+    }
+  }
+  // The rolled gate, its mechanism, the boss room and the keeper are left
+  // exactly where they were. A thin bronze reveal outlines the final opening.
+  const A=S.arena;
+  if(!A)return;
+  const F=v.shell.frame(A.gx-1.501,A.gy,-1,0);
+  for(const s of [-1,1]){
+    F.box(.613*s,.007,.054,.209,2.256,.153,iron,1.19);
+    F.box(.652*s,.17,.138,.047,1.922,.033,copper,1.24);
+    F.box(.617*s,2.162,.064,.305,.178,.182,copper,.94,.018);
+  }
+  F.box(0,2.25,.04,1.457,.114,.157,iron,1.18);
+}
+
+/* ------ core ------ */
+// A cut in a floor is solid to a walker, open to the eye. Store both the void
+// and its rim in the floor snapshot so the return trip uses the same bridges.
+function roadGap(n){return S?.arch?.voids?.[n]}
+function roadSpan(n){return !!(roadGap(n-1)||roadGap(n+1)||roadGap(n-W)||roadGap(n+W))}
+function roadOrient(){
+  const p=S.P;
+  let best=-1;
+  for(const [x,z] of [[1,0],[0,1],[0,-1],[-1,0]]){
+    let score=0;
+    for(let i=1;i<=12;i++){
+      const X=T(p.x+x*i),Z=T(p.z+z*i);
+      if(!walkable(X,Z))break;
+      score+=1+(+walkable(X+z,Z+x)+ +walkable(X-z,Z-x))*.06;
+    }
+    if(score>best){best=score;p.yaw=Math.atan2(-x,-z)}
+  }
+}
+function roadBanks(v,a){
+  const kinds={},d=v.depth;
+  const shore=vaultKit();
+  for(const [index,kind] of Object.entries(a.voids)){
+    const n=+index,x=n%W,z=n/W|0,water=kind==='water',fire=kind==='lava',h=water?-.39:fire?-1.98:-4.6;
+    const batch=kinds[kind]||(kinds[kind]=vaultKit());
+    // Entire level of the pool, independent of the heights of neighbouring banks.
+    batch.face([[x-.5,h,z+.5],[x+.5,h,z+.5],[x+.5,h,z-.5],[x-.5,h,z-.5]],0xffffff);
+    for(const [dx,dz] of [[0,1],[1,0],[0,-1],[-1,0]]){
+      const k=n+dz*W+dx;
+      if(a.voids[k])continue;
+      const X=x+dx*.5,Z=z+dz*.5,
+        lo=[X+dz*.5,h-.03,Z-dx*.5],hi=[X-dz*.5,h-.03,Z+dx*.5];
+      const col=fire?0x873727:water?0x4f7064:0x383036;
+      shore.face([lo,hi,[hi[0],.004,hi[2]],[lo[0],.004,lo[2]]],col,1);
+      if(!map[k])continue;
+      const j=hash3(n,d,33),F=shore.frame(X,Z,-dx,-dz);
+      // The coping shows exactly where collision starts. No waist-high rail
+      // conceals the surface of a channel or suggests a second passable route.
+      F.box(0,.034,-.01,1,.077,.14,fire?0x6d4940:water?0x968575:0x706677,.96);
+      if(j<.28)F.box(0,.066,.002,.146,.094,.167,fire?0xd29352:0x987848,.85);
+      if(!water&&j>.54)F.box(-.33,h*.78,-.03,.21,-h*.78+.027,.26,0x42353d,.86);
+    }
+  }
+  if(shore.count())vaultPlace(shore,'Кромка и откос',new THREE.MeshStandardMaterial({map:DETAIL.map,vertexColors:true,side:THREE.DoubleSide,roughness:.93}));
+  for(const [kind,batch] of Object.entries(kinds)){
+    const lit=kind==='lava',wet=kind==='water';
+    const mat=new THREE.MeshStandardMaterial({roughness:wet?.36:1,metalness:wet?.2:0,
+       color:lit?0x9d2918:wet?d===6?0x244956:0x284235:0x0b070f,
+       emissive:lit?0x852007:wet?0x041319:0x040209,side:THREE.DoubleSide});
+    if(typeof roadPool==='function')roadPool(kind,batch,v,a,mat);
+    else vaultPlace(batch,'Глубина '+kind,mat);
+  }
+}
+function roadSoftWall(n){return roadGap(n)||(typeof roadIsPier==='function'&&roadIsPier(n))||(typeof roadCathedralPier==='function'&&roadCathedralPier(n))}
+
+/* ------ terraces ------ */
+// A single-valued, continuous collision surface. Stairs are modelled separately
+// from the player's vertical travel so a slow walk has no "typewriter" jitter.
+function roadHeight(x,z){
+  const a=S?.arch;
+  if(!a?.lifts||S.hub)return 0;
+  let y=0;
+  for(let i=0;i<a.lifts.length;i++){
+    const b=a.lifts[i],dx=x+.5-b[0],dz=z+.5-b[1];
+    const r=Math.max(0,-dx,dx-b[2],-dz,dz-b[3]);
+    if(r<b[5])y=Math.max(y,b[4]*(1-r/b[5]));
+  }
+  return y;
+}
+function roadStand(x,z){
+  return roadHeight(Math.floor(x*2)*.5+.25,Math.floor(z*2)*.5+.25);
+}
+function roadDrape(g,name){
+  if(!S.arch)return;
+  const coast=name==='Кромка и откос';
+  if(!coast&&!['Архитектура','Огонь и вкрапления','Свод','Верхняя кладка','Fallen stone'].includes(name))return;
+  const pos=g.attributes.position;
+  for(let i=0;i<pos.count;i++){
+    const y=pos.getY(i);
+    if(!coast||y>-.25)pos.setY(i,y+roadHeight(pos.getX(i),pos.getZ(i)));
+  }
+  pos.needsUpdate=true;
+  if(g.attributes.normal)g.computeVertexNormals();
+  g.computeBoundingSphere();g.computeBoundingBox();
+}
+function roadSettle(){
+  if(!S.arch||!vault)return;
+  const stairs=vaultKit(),ranges=[],sides=vaultKit(),line=vaultKit();
+  const fields=floors.instanceMatrix.array,brick=walls.instanceMatrix.array;
+  // Extend the buried base of each wall to the higher of its four edges.
+  for(let i=0;i<wallList.length;i++){
+    const n=wallList[i],x=n%W,z=n/W|0,h=Math.max(roadHeight(x-.5,z-.5),roadHeight(x+.5,z-.5),roadHeight(x-.5,z+.5),roadHeight(x+.5,z+.5));
+    if(brick[16*i+5]&&h>0)brick[16*i+5]+=(h+.011)/WH;
+  }
+  for(let i=0;i<floorList.length;i++){
+    const n=floorList[i],x=n%W,z=n/W|0,base=roadHeight(x,z),begin=stairs.count();
+    let level=true;
+    for(const a of [-.25,.25])for(const b of [-.25,.25])if(Math.abs(roadHeight(x+a,z+b)-base)>.00001)level=false;
+    fields[i*16+13]=level?base:-10;
+    for(const a of [-.25,.25])for(const b of [-.25,.25]){
+      const X=x+a,Z=z+b,y=roadHeight(X,Z);
+      if(!level){
+        const top=[[X-.25,y,Z+.25],[X+.25,y,Z+.25],[X+.25,y,Z-.25],[X-.25,y,Z-.25]];
+        stairs.face(top,0xffffff,1,top.map(p=>[p[0]-x+.5,.5-p[2]+z]));
+      }
+      if(y<=.00001)continue;
+      for(const [dx,dz] of [[1,0],[-1,0],[0,1],[0,-1]]){
+        const lower=roadHeight(X+dx*.5,Z+dz*.5);
+        if(y-lower<.00001)continue;
+        const q=sides.frame(X+dx*.25,Z+dz*.25,dx,dz);
+        q.plate([[-.25,lower-.007,0],[.25,lower-.007,0],[.25,y,0],[-.25,y,0]],0x62544b,.76);
+        if(y-lower>.05)line.frame(X+dx*.25,Z+dz*.25,dx,dz).plate([[-.25,y+.001,0],[.25,y+.001,0],[.25,y+.001,-.032],[-.25,y+.001,-.032]],0xb39c79,.82);
+      }
+    }
+    if(!level)ranges.push([begin,stairs.count(),n]);
+  }
+  function finish(o){o.instanceMatrix.needsUpdate=true;o.computeBoundingSphere?.()}
+  finish(floors);finish(walls);
+  function settle(o){
+    if(o===floors||o===walls||o===ceils||o===bloodInst)return;
+    if(o.isInstancedMesh){
+      const m=o.instanceMatrix.array;
+      for(let j=0;j<o.count*16;j+=16)m[j+13]+=roadStand(m[j+12],m[j+14]);
+      finish(o);
+    }else if(o.name==='Fallen stone'){
+      o.children.forEach(c=>{if(c.geometry&&!c.isInstancedMesh&&!c.position.x&&!c.position.z)roadDrape(c.geometry,o.name);else settle(c)});
+    }else if(o.position.x||o.position.z)o.position.y+=roadStand(o.position.x,o.position.z);
+  }
+  levelGroup.children.forEach(settle);
+  if(auxLight.intensity)settle(auxLight);
+  if(npcLight.intensity)settle(npcLight);
+  const c=waxLight.altar.value;c.y+=roadStand(c.x,c.z);
+  if(stairs.count())vaultPlace(stairs,'Ступени',TM.floor,false,ranges);
+  for(const [k,name] of [[sides,'Подступёнки'],[line,'Стёртая грань']])if(k.count())
+    vaultPlace(k,name,new THREE.MeshStandardMaterial({map:DETAIL.map,vertexColors:true,side:THREE.DoubleSide,roughness:.98}));
 }
 
 /* ================= Boot ================= */
