@@ -2,7 +2,7 @@
 const fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
 const f=process.env.GAME||process.argv[2]||path.resolve(__dirname,'../index.html'),num=+(process.argv[3]||64),s=fs.readFileSync(f,'utf8');
 const body=s.slice(s.indexOf('/* ------ plans ------ */'),s.indexOf('/* ================= Boot'));
-const rng=s.slice(s.indexOf('function hashStr(s)'),s.indexOf('\n',s.indexOf('function mulberry32(a)')));
+const rng='const THREE={Vector4:class{}};'+s.slice(s.indexOf('function hashStr(s)'),s.indexOf('\n',s.indexOf('function mulberry32(a)')));
 const probe=vm.compileFunction(rng+'\n'+body+'\nreturn roadPlan(d);',['W','H','PI','S','map','d','T'])
 const dir=[1,-1,60,-60];
 function walk(m,s,end,skip=-1){

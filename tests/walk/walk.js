@@ -1,5 +1,7 @@
 // Separate artefact for the art director. Never write game slots or open combat.
 const Walk=(()=>{
+  const width=$('walksize'),water=$('walkwater');
+  let drained=false;
   let spawn,scene=1,light=0,d=1,seed='svecha';
   const levels=$('walklevel'),target=$('walkscene'),seeds=$('walkseed'),power=$('walklight'),menu=$('walkmenu'),show=$('walkshow');
   const fuels=[1,.25,0],ends=['Вход','Вид 1','Вид 2','Вид 3','Вид 4','Вид 5','Вид 6','Вид 7'];
@@ -23,7 +25,8 @@ const Walk=(()=>{
   function load(num,id){
     d=num;levels.value=String(d);seed=seeds.value;
     S=makeState('novice',seed);S.prisonDepth=6;S.nikitaDepth=0;
-    nightNewRoad();nightDanielStart();gearStartRun();resetView();applyHeroView();
+    width.disabled=d===5||d===7;water.hidden=d!==6;
+    nightNewRoad();if(drained)S.road.sluice=true;nightDanielStart();gearStartRun();resetView();applyHeroView();
     S.depth=d-1;
     const prev=nightLeave;
     try{nightLeave=()=>{};nextLevel()}finally{nightLeave=prev}
@@ -31,16 +34,34 @@ const Walk=(()=>{
     spawn=[S.P.x,S.P.z,S.P.yaw,S.P.pitch];
     target.replaceChildren();
     for(let i=0;i<=S.arch.shots.length;i++)target.add(new Option(ends[i]||('Вид '+i),String(i)));
+    water.textContent=drained?'Закрыть шлюз':'Открыть шлюз';
     jump(Math.min(id??favorite[d],S.arch.shots.length));
     $('walktext').textContent=isTouch?'Идти — слева, осматриваться — справа. Бои и сохранения отключены.':'WASD — идти    ·    Зажми левую кнопку и веди мышью    ·    1–0 — этаж    ·    E — ракурс    ·    H — панель    ·    Без боя';
+  }
+  function focusWing(dest){
+    if(d===6&&dest==='tide'&&S.arch.tide){
+      const P=S.P;P.x=9.54;P.z=S.arch.tide.west+.5;P.yaw=-PI/2;P.pitch=-.253;
+      P.tile=-1;computeFOV();tilesDirty=true;renderer.shadowMap.needsUpdate=true;
+    }else if(dest==='wing'&&S.arch.extent?.kind==='wide'&&[1,2,3,6,8,9].includes(d))jump(S.arch.shots.length);
+    else if(dest==='wing'&&S.arch.extent?.kind==='wide'&&[4,10].includes(d)){
+      const [x,z,yaw]=d===4?[23,30,-PI/2]:[7,19,-PI/2];
+      if(walkable(x,z)&&!S.propBlock[x+z*W]){
+        Object.assign(S.P,{x,z,yaw,pitch:-.09,tile:-1});computeFOV();tilesDirty=true;renderer.shadowMap.needsUpdate=true;
+      }
+    }
   }
   function candle(){light=(light+1)%3;S.P.candle=fuels[light]*CANDLE_MAX;power.textContent='Свеча '+Math.round(fuels[light]*100)+'%';tilesDirty=true;computeFOV();power.blur()}
   function start(){
     document.title='Под свечой · Прогулка';
     THEMES.slice(0,10).forEach(({name},i)=>levels.add(new Option((i+1)+' · '+name,''+(i+1))));
     const q=new URLSearchParams(location.hash.slice(1));
-    if(['svecha','luna','sneg','ugol'].includes(q.get('seed')))seeds.value=q.get('seed');
-    load(clamp(Math.floor(Number(q.get('d'))||1),1,10));
+    if(['svecha','luna','sneg','ugol','kamerton'].includes(q.get('seed')))seeds.value=q.get('seed');
+    if(['close','wide'].includes(q.get('size')))width.value=q.get('size');
+    drained=q.get('open')==='1';
+    load(clamp(Math.floor(Number(q.get('d'))||1),1,10),q.has('at')?0:undefined);
+    if(q.has('at'))focusWing(q.get('at'));
+    width.onchange=()=>{load(d,0);focusWing('wing')};
+    water.onclick=()=>{drained=!drained;load(6,0);focusWing('tide')};
     levels.onchange=()=>load(+levels.value);target.onchange=()=>jump(+target.value);
     seeds.onchange=()=>load(d,scene);power.onclick=candle;
     $('walkhide').onclick=()=>hide(true);show.onclick=()=>hide(false);
@@ -72,5 +93,5 @@ const Walk=(()=>{
     const n=T(P.x)+W*T(P.z);
     if(n!==P.tile||S.fovR!==lightRadius()){computeFOV();P.tile=n;tilesDirty=true}
   }
-  return {start,step};
+  return {start,step,large:native=>width.value?width.value==='wide':native};
 })();

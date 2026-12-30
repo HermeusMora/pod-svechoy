@@ -328,7 +328,16 @@ function engine(){
     if(stuck.length&&!lost.length)warn('fixture-cuts-floor',{count:stuck.length,at:stuck.slice(0,5).map(xy)});
     for(const c of chests){
       if(!full.canOpen.includes(c))issue('inaccessible-chest',c);
-      else if(!target(full,c,'chest',t=>t.c===c))warn('chest-priority',c);
+      else {
+        // The visibility graph above assumes the door has already been
+        // unlocked. Mirror that state for the input/physics query, then
+        // put the gate back for the actual key and traversal tests.
+        const unlock=c.treasure?gates:[];
+        try{
+          for(const [,door] of unlock)door.open=true;
+          if(!target(full,c,'chest',t=>t.c===c))warn('chest-priority',c);
+        }finally{for(const [,door] of unlock)door.open=false;}
+      }
     }
     for(const it of items){
       if(!full.has(id(it))&&![1,-1,W,-W].some(dx=>full.has(id(it)+dx)&&
@@ -357,6 +366,38 @@ function engine(){
       if((!X(i)||X(i)===W-1||!Z(i)||Z(i)===H-1)&&map[i])issue('open-boundary',xy(i));
       if(map[i]>1||S.propBlock[i]>1)issue('nonbinary-map',xy(i));
       if(base.has(i)!==(dd[i]<9999)){issue('engine-bfs-disagreement',xy(i));break;}
+    }
+    if(fixture.wheel){
+      if(d===3&&!up){
+        const o=S.arch?.sluice;
+        requireIt(!!o,'missing-wheel');
+        const oldpose=[S.P.x,S.P.z,S.P.yaw];
+        for(const sign of [-1,1]){
+          const v=target(g,{x:o.x+1.18*sign,z:o.z},'sluice');
+          requireIt(v,'no-wheel-target',sign);
+          pose(...v);
+          requireIt(interactTarget()?.kind==='sluice','bad-wheel-side');
+        }
+        interact();
+        requireIt(S.road.sluice&&interactTarget()?.kind!=='sluice','no-valve-lock');
+        pose(...oldpose);
+      }
+      if(d>3||up)requireIt(S.road?.sluice,'sluice-forgotten');
+      if(d===6&&!road.shaft){
+        const t=S.arch?.tide;
+        requireIt(t?.open&&t.cells.length>=15,'missing-ebb',t);
+        for(const i of t.route)requireIt(g.has(i)&&map[i]===1&&!S.arch.voids[i]&&S.reserved.has(i),'bridge-cut-off',{pt:xy(i)});
+        const nodes=[];
+        for(let x=10;x<=25;x++)nodes.push(idx(x,t.west));
+        if(fixture.walk)sweep(nodes,[]);
+        for(let x=35;x<=49;x++)requireIt(g.has(idx(x,t.east)),'east-cut-off',{x});
+      }
+      if(d===3&&up){
+        const oldpose=[S.P.x,S.P.z,S.P.yaw];
+        pose(40.2,11.5,-Math.PI/2);
+        requireIt(!memValveTarget(),'rearmed-on-return');
+        pose(...oldpose);
+      }
     }
     checkArchitecture(g);
     if(d===1)checkYard(g);
@@ -595,7 +636,40 @@ function engine(){
     }catch(e){if(e.message!=='invariant')issue('exception',String(e.stack||e).split('\n').slice(0,6));}
     return result;
   }
-  return {exercise};
+  // Extension points for the small action tests below. No WebGL required.
+  function material(o){
+    start({...o,save:true});nextLevel();
+    const p=S.P,l=S.props.length;
+    if(!S.arch)throw Error('Missing floor II');
+    const before=S.propBlock.slice();
+    let c;
+    outer:for(const obj of S.props){
+      for(const [a,b] of DIRS.slice(0,4)){
+        const x=T(obj.x)+a,z=T(obj.z)+b;
+        if(!walkable(x,z))continue;
+        pose(x,z,Math.atan2(x-obj.x,z-obj.z));
+        if(timber.hit()===obj){c=obj;break outer}
+      }
+    }
+    if(!c)return false;
+    const k=idx(c.x,c.z);
+    const check=(v,w)=>{if(!v)throw Error(o.seed+' '+w)};
+    check(before[k]&&timber.strike()&&S.props.length===l-1&&!S.propBlock[k]&&walkable(...xy(k)),'crate');
+    const closed=i=>!!S.propBlock[i];
+    check(before.every((v,n)=>n===k||!!v===closed(n)),'stray collision');
+    const down=JSON.parse(nightEncode(nightFloor()));
+    nextLevel();nightRestore(down);
+    check(S.arch.wrack.length===1&&!closed(k)&&S.props.length===l-1&&walkable(...xy(k)),'snapshot');
+    S.depth=5;META.lastRun={won:false};memorial.finish(false,true,'QA');
+    check(!META.memLost,'retreat');memorial.finish(false,false,'test');
+    check(META.memLost?.hero===S.cls&&META.memLost.depth===5,'defeat');
+    S.memCarry={...META.memLost};memorial.finish(true,false,'');
+    check(!memorial.home()&&!META.memLights,'too soon');
+    S.hub=true;META.lastRun.won=true;
+    check(memorial.home()&&META.memLights.length===1&&!memorial.home(),'bank');
+    return c.t;
+  }
+  return {exercise,material};
 }
 function options(argv){
   const opt={count:1,both:false,offset:0,walk:false,cycle:0,saveEvery:0,
@@ -610,7 +684,7 @@ function options(argv){
       const key=values[a],value=argv[++i];
       if(!value)throw Error('Missing value for '+a);
       opt[key]=['file','seed','hero','prefix','report'].includes(key)?value:Number(value);
-    }else if(['both','walk','short','long','strict','stress','trace','help','guarantee','open','closed','quiet'].includes(a.slice(2)))opt[a.slice(2)]=true;
+    }else if(['wheel','both','walk','short','long','strict','stress','trace','help','guarantee','open','closed','quiet'].includes(a.slice(2)))opt[a.slice(2)]=true;
     else if(/\.html$/i.test(a))opt.file=a;
     else throw Error('Unknown option '+a);
   }
@@ -630,7 +704,7 @@ function run(opt){
   for(let i=0;i<opt.count;i++){
     const n=opt.offset+i;
     const o={seed:opt.seed??(n===0&&!opt.prefix?'svecha':(opt.prefix||'yard-')+String(n).padStart(2,'0')),
-      variant:opt.variant||0,cycle:opt.cycle,hero:opt.hero,walk:opt.walk,trace:opt.trace,
+      variant:opt.variant||0,cycle:opt.cycle,hero:opt.hero,wheel:opt.wheel,walk:opt.walk,trace:opt.trace,
       save:!!opt.saveEvery&&n%opt.saveEvery===0,open:opt.open||(!opt.closed&&n%2===0),
       shaft:opt.short||(!opt.long&&n%4>=2),both:opt.both,
       grave:opt.grave??(opt.stress?2+n%8:0),prison:opt.prison??(opt.stress?4+n%6:0),

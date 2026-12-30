@@ -1,0 +1,28 @@
+<style>
+#hud,#nav,#log,#say,#bossbar,#bigmap,#prompt,#lockhint,#themeLbl,#overlay,#title,#dead,#talk,#credits,#dlg,#fade,.dark,.titled #title,.stv,#grain{display:none!important}
+body:not(.acting) #touch,body:not(.acting) .cross,body.acting #touch button:not(#tUse):not(#tAtk):not(#tSkill){display:none!important}
+body:not(.acting) #cv{pointer-events:none}
+#studyMenu,#studyMini{position:fixed;z-index:5020;left:50%;transform:translateX(-50%);top:max(8px,env(safe-area-inset-top));background:rgba(17,15,16,.93);border:1px solid #9a794f94;color:#ffddab;box-sizing:border-box;font:16px/1.26 Georgia,serif;text-shadow:none}
+#studyMenu{display:flex;flex-wrap:wrap;justify-content:center;align-items:stretch;width:min(96vw,790px);padding:8px;gap:6px;box-shadow:0 6px 24px #0005}
+#studyMenu select,#studyMenu button,#studyMini{font:inherit;text-transform:none;text-indent:0;letter-spacing:normal;color:inherit;width:auto;margin:0;min-height:40px;border:1px solid #84623c;background:#211e1a;border-radius:2px;box-shadow:none;padding:5px 13px;cursor:pointer}
+#studyMenu select{flex:1 1 190px;min-width:0}#studyMenu option{background:#211c19;color:#ffddab}
+#studyMenu #take[aria-pressed=false]{background:#e2bb79;color:#20190f}
+#studyMenu button:focus-visible,#studyMenu select:focus-visible{outline:2px solid #eabb78}
+#studyMenu button:hover,#studyMini:hover{filter:brightness(1.27)}
+#studyMenu button:disabled{opacity:.42;cursor:default}
+#studyText{width:100%;text-align:center;color:#e3d3bd;letter-spacing:0;font:14px/1.4 system-ui,sans-serif}
+#studyTime{width:100%;height:2px;background:#42372e;overflow:hidden}#studyTime i{display:block;width:100%;height:100%;background:#c69557;transform:scaleX(0);transform-origin:left}
+#studyMini{left:auto;right:13px;transform:none;color:#f6cb84;opacity:.82}
+#studyMenu[hidden],#studyMini[hidden],#studyMenu [hidden]{display:none!important}
+@media(max-width:680px){#studyMenu{padding:5px;gap:4px}#studyMenu select{flex:1 1 170px}#studyMenu button,#studyMenu select{min-height:36px;font-size:15px;padding:4px 8px}#studyText{font-size:12px}#studyMenu #take{flex:1 1 auto}}
+</style>
+<nav id="studyMenu" aria-label="Репетиции">
+<select id="chapter" aria-label="Эпизод"></select>
+<button type="button" id="replay">Заново</button>
+<button type="button" id="pauseFilm">Пауза</button>
+<button type="button" id="slowFilm">1×</button>
+<button type="button" id="take" aria-pressed="false">Мой ход</button>
+<button type="button" id="studyHide" aria-label="Скрыть панель">×</button>
+<div id="studyTime"><i></i></div><div id="studyText" role="status">Загружаем сцену…</div>
+</nav>
+<button type="button" id="studyMini" hidden aria-label="Показать панель">☰</button>

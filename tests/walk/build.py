@@ -13,6 +13,7 @@ sub('<main class="app">',(q/'walk.html').read_text(encoding='utf-8')+'\n<main cl
 sub("if(mode==='play' && !S.over) update(dt);","if(mode==='play' && !S.over) Walk.step(dt);")
 sub('  requestAnimationFrame(frame);\n  openTitle();','  Walk.start();')
 sub('/* ================= Boot ================= */',(q/'walk.js').read_text(encoding='utf-8')+'\n/* ================= Boot ================= */')
+sub('large=pick()<.51&&!!p','large=Walk.large(pick()<.51)&&!!p')
 src,n=re.subn(r'^const store = .*$','const store={get(k,d){return d},set(){},del(){}};',src,flags=re.M)
 assert n==1
 dst.write_text(src,encoding='utf-8',newline='\n')

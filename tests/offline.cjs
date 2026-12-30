@@ -24,8 +24,8 @@ const run=async()=>{
       console.log(k,screen);if(screen[3].includes('on'))break;
     }
     await p.keyboard.up(process.env.BACK_KEY||'s');await p.keyboard.up('Shift');await p.keyboard.press('e');await p.locator('#goDown').click({timeout:150000});
-    await p.waitForFunction(()=>localStorage.getItem('vault01:pod-svechoy-run'));
-    const snap=()=>p.evaluate(()=>{const run=JSON.parse(localStorage.getItem('vault01:pod-svechoy-run'));return {v:run.v,depth:run.S.depth,road:run.S.road.v,seed:run.S.seed,old:localStorage.getItem('pod-svechoy-run'),meta:localStorage.getItem('pod-svechoy-meta')};});
+    await p.waitForFunction(()=>localStorage.getItem('memory01:pod-svechoy-run'));
+    const snap=()=>p.evaluate(()=>{const run=JSON.parse(localStorage.getItem('memory01:pod-svechoy-run'));return {v:run.v,depth:run.S.depth,road:run.S.road.v,seed:run.S.seed,old:localStorage.getItem('pod-svechoy-run'),meta:localStorage.getItem('pod-svechoy-meta')};});
     const orig=await snap();console.log(orig);
     assert.equal(orig.v,2);assert.equal(orig.depth,1);assert.equal(orig.road,2);assert.equal(orig.old,'old-run');assert.equal(orig.meta,'old-profile');
     await p.reload();await start.waitFor();
