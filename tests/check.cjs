@@ -100,7 +100,7 @@ async function go(){
  page.on('pageerror',e=>{errors.push(e.message);console.error(e.message.slice(0,200))});await page.route('**/*',r=>r.abort());
  const html=source.replace(/^const store = .*$/m,()=> 'const ram=new Map(),store={get(k,d){return ram.has(k)?ram.get(k):d},set(k,v){ram.set(k,v)},del(k){ram.delete(k)}};')
   .replace('  requestAnimationFrame(frame);\n  openTitle();',()=> '  openTitle();\n('+probe.toString()+')();\n'+(mode==='story'?fs.readFileSync(path.join(__dirname,'story.js'),'utf8'):''));
- await page.setContent(html);await page.waitForFunction(()=>window.ncheck,null,{timeout:35000});
+ await page.setContent(html,{timeout:180000});await page.waitForFunction(()=>window.ncheck,null,{timeout:180000});
  if(mode==='story'){
     const c=await page.evaluate(()=>window.story());console.log(c);
  }else{

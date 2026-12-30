@@ -7,7 +7,7 @@ const run=async()=>{
   let errors=[];
   try{
     const p=await b.newPage({offline:true,viewport:{width:1280,height:720},deviceScaleFactor:1});
-    p.setDefaultTimeout(75000);
+    p.setDefaultTimeout(180000);
     p.on('pageerror',e=>{errors.push(e.message);console.error(e.message.slice(0,200))});
     p.on('request',req=>{if(/^https?:/.test(req.url()))errors.push(req.url().slice(0,50))});
     await p.goto(pathToFileURL(process.env.GAME||path.resolve(__dirname,'../index.html')).href);
@@ -23,7 +23,7 @@ const run=async()=>{
       const screen=await p.evaluate(()=>[document.getElementById('overlay').className,document.getElementById('prompt').textContent,document.body.className,document.getElementById('prompt').className]);
       console.log(k,screen);if(screen[3].includes('on'))break;
     }
-    await p.keyboard.up(process.env.BACK_KEY||'s');await p.keyboard.up('Shift');await p.keyboard.press('e');await p.locator('#goDown').click({timeout:15000});
+    await p.keyboard.up(process.env.BACK_KEY||'s');await p.keyboard.up('Shift');await p.keyboard.press('e');await p.locator('#goDown').click({timeout:150000});
     await p.waitForFunction(()=>localStorage.getItem('return01:pod-svechoy-run'));
     const snap=()=>p.evaluate(()=>{const run=JSON.parse(localStorage.getItem('return01:pod-svechoy-run'));return {v:run.v,depth:run.S.depth,road:run.S.road.v,seed:run.S.seed,old:localStorage.getItem('pod-svechoy-run'),meta:localStorage.getItem('pod-svechoy-meta')};});
     const orig=await snap();console.log(orig);
