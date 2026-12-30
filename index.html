@@ -1631,7 +1631,7 @@ const SFX = (() => {
   }
   function cluck(k=1,n=3){ if(active()) foley.emit('cluck',{k,n}); }
   const p = {};
-  for(const id of 'step grass gravel wetstep bonestep hitBone hitStone hitGhost hitSlime heavySwing splash swing hit crit hurt windup dodge kill notice arrow cast impact pickup gold potion bolt fire sel page sight candle stairs level skill death win bump poison bleed burn hiss chest mimic bell buy nova summon click spikes gate altar parry block heart splat cycle dash shadow flare cloud frenzy join taunt heal smite crow sputter snuff dark raise lower key seal fall collapse chain knock scrape rescue dig snap charge'.split(' ')) p[id]=(data,source)=>{
+  for(const id of 'step grass gravel wetstep bonestep hitBone hitStone hitGhost hitSlime heavySwing splash swing hit crit hurt windup dodge kill notice arrow cast impact pickup gold potion bolt fire sel page sight candle stairs level skill death win bump poison bleed burn hiss chest mimic bell buy nova summon click spikes gate altar parry block heart splat cycle dash shadow flare cloud frenzy join taunt heal smite crow sputter snuff dark raise lower key seal fall collapse chain knock scrape rescue dig snap charge ambience'.split(' ')) p[id]=(data,source)=>{
     if(!active()) return;
     if(signals[id]) signals[id]();
     if(id==='swing' || id==='heavySwing') data={weapon:weaponKind(S.P.weapon.name)};
@@ -2464,6 +2464,14 @@ function nextLevel(){
   let bestF=0, bestLen=-1;
   for(let f=0; f<8; f+=2){ let l=0; while(l<12 && walkable(S.P.x+DIR8[f][0]*(l+1), S.P.z+DIR8[f][1]*(l+1))) l++; if(l>bestLen){bestLen=l;bestF=f;} }
   S.P.yaw = Math.atan2(-DIR8[bestF][0], -DIR8[bestF][1]); S.P.pitch = 0;
+  // Reserve only cells touched by the radius of a standing viewer. A
+  // camera near a tile edge can overlap its neighbour as well as its centre.
+  if(S.arch)for(const [x,z] of S.arch.shots){
+    for(let i=T(z)-1;i<=T(z)+1;i++)for(let j=T(x)-1;j<=T(x)+1;j++){
+      if(inB(j,i)&&map[i*W+j]&&hyp(Math.max(0,Math.abs(j-x)-.5),Math.max(0,Math.abs(i-z)-.5))<PR)
+        S.reserved.add(i*W+j);
+    }
+  }
   if(S.arch&&stairs){
     for(const [x,z] of DIRS.slice(0,4)){
       const n=(stairs.y+z)*W+stairs.x+x;
@@ -2472,8 +2480,8 @@ function nextLevel(){
   }
   // merchant on every third floor
   if(S.depth % 3 === 0){
-    const mids = cells.filter(c => d0[c]>8 && d0[c]<d0[far]*0.7 && DIRS.every(([dx,dy])=>map[c+dy*W+dx]===1));
-    const c = mids.length ? pick(mids) : pick(cells.filter(c=>d0[c]>6));
+    const mids = cells.filter(c => (!S.arch||!S.reserved.has(c)) && d0[c]>8 && d0[c]<d0[far]*0.7 && DIRS.every(([dx,dy])=>map[c+dy*W+dx]===1));
+    const c = mids.length ? pick(mids) : pick(cells.filter(c=>d0[c]>6&&(!S.arch||!S.reserved.has(c))));
     // a merchant of some kind, with his own tastes in talk (see persuade in dialogue.js); bad rumours about you travel down
     if(c!==undefined){ const K = pick(MERCHANTS), likes = ['admire','joke','boast','reason'].sort(() => R() - .5);
       S.merchant = {x:c%W, z:(c/W)|0, kind:K.id, likes, stock:makeStock(K), greeted:false, priceK: S.mer && S.mer.rep <= -2 ? 1.1 : 1}; }
@@ -2489,6 +2497,7 @@ function nextLevel(){
         if(inR(r,x,y)) continue; if((x===r.x-1||x===r.x+r.w)&&(y===r.y-1||y===r.y+r.h)) continue;
         if(map[y*W+x]===1) ents.push([x,y]); }
       if(!ents.length || ents.length>3) continue;
+      if(S.arch&&S.arch.shots.some(([x,z])=>inR(r,T(x),T(z),1)))continue;
       S.gates = new Map(ents.map(([x,y])=>[y*W+x,{x,y,open:false,axis:(x===r.x-1||x===r.x+r.w)?'x':'z',lift:0}]));
       const dd = bfsFrom(sx,sz,new Int32Array(W*H)); let ok=true;
       for(const c of cells){ const x=c%W, y=(c/W)|0; if(inR(r,x,y) || S.gates.has(c) || isStairs(x,y)) continue; if(dd[c]===9999){ ok=false; break; } }
@@ -4440,11 +4449,19 @@ const FURNISH = {
       const p = lastProp(); p.ry = s.ry; if(!sp.stoneOnly)sp.act = {x:s.x - s.dx*.6, z:s.y - s.dy*.6, what:'pray', used:false};
       const px = s.dy ? 1 : 0, py = s.dx ? 1 : 0;   // along the wall
       for(const j of [-1, 1]) if(inRoom(r, s.x + px*j, s.y + py*j)) propTools.put('candelabra', s.x + px*j, s.y + py*j, 0, s.dx*.2, s.dy*.2);
+      if(S.arch&&!sp.stoneOnly&&!r.nave){
+        const choices=spots.filter(q=>hyp(q.x-s.x,q.y-s.y)>=2)
+          .sort((a,b)=>hyp(b.x-s.x,b.y-s.y)-hyp(a.x-s.x,a.y-s.y));
+        for(const q of choices)if(propTools.put('statue',q.x,q.y,q.ry,q.dx*.15,q.dy*.15)){
+          const t=lastProp();sp.statue={x:t.x,z:t.z,yaw:q.ry,home:q.ry,seen:false};break;
+        }
+      }
       // pews in rows before the altar, an aisle down the middle, all facing it
       for(let k = 2; k < s.d - 0; k += 1) for(const j of [-2, -1, 1, 2]){ const x = s.x - s.dx*k + px*j, y = s.y - s.dy*k + py*j;
         if(inRoom(r, x, y) && k % 2 === 0 && (!r.nave||[4,6,12,14,16].includes(k))) propTools.put('pew', x, y, Math.atan2(s.dx, s.dy), 0, 0); }
       for(const p2 of S.props) if(p2.t === 'pew' && inRoom(r, T(p2.x), T(p2.z))) p2.ry = Math.atan2(s.dx, s.dy);
       if(sp.stoneOnly)break;
+      if(sp.statue)break;
       // a hooded stone saint by another wall: it turns to you whenever you are not looking at it
       for(const q of roomSpots(r)) if(hyp(q.x - s.x, q.y - s.y) >= 2.5 && propTools.put('statue', q.x, q.y, q.ry, q.dx*.15, q.dy*.15)){
         const p3 = lastProp(); sp.statue = {x:p3.x, z:p3.z, yaw:q.ry, home:q.ry, seen:false}; break; }
@@ -4506,9 +4523,9 @@ function specialAct(sp){
   } else if(a.what === 'grave'){
     const g = META.grave; if(!g) return; const it = g.item;
     log(`Могила: ${g.name}, прошлый спуск оборвался здесь. Вы забираете то, что мёртвым уже не пригодится.`, 'gold'); SFX.p.chest(); FX.puff(a.x, a.z);
-    if(it && it.kind === 'ring') dropGear('ring', a.x, a.z, {ring:it.ring});
-    else if(it && it.kind === 'neck') dropGear('neck', a.x, a.z, {neck:it.neck});
-    else if(it && it.kind === 'relic' && !hasRel(it.id)) dropGear('relic', a.x, a.z, {relic:it.id});
+    if(it && it.kind === 'ring') dropGear('ring', S.arch?P.x:a.x, S.arch?P.z:a.z, {ring:it.ring});
+    else if(it && it.kind === 'neck') dropGear('neck', S.arch?P.x:a.x, S.arch?P.z:a.z, {neck:it.neck});
+    else if(it && it.kind === 'relic' && !hasRel(it.id)) dropGear('relic', S.arch?P.x:a.x, S.arch?P.z:a.z, {relic:it.id});
     if(g.gold) spawnGold(S.arch?P.x:a.x, S.arch?P.z:a.z, g.gold);
     META.grave = null; saveMeta();
   }
@@ -7247,6 +7264,7 @@ function setParticles(kind){
   dust.pts.material.color.setRGB(...partMode.col); dust.pts.material.size = partMode.size*.75; dust.pts.material.opacity = partMode.op*.7;
 }
 function updateDust(dt){
+  if(vault?.dread)roadDreadStep(vault.dread);
   const P=S.P, a=dust.pos, v=dust.vel, M=partMode, top=M.top;
   for(let i=0;i<dust.N;i++){ const k=i*3;
     a[k]+=v[k]*dt+Math.sin(time*.3+i)*M.sway; a[k+1]+=(v[k+1]*.4+M.vy*(.7+(i%5)*.12))*dt; a[k+2]+=v[k+2]*dt+Math.cos(time*.27+i)*M.sway;
@@ -7417,7 +7435,9 @@ function placeProps(rooms, cells, d0){
   // everything reachable now must stay reachable
   const base = bfsFrom(sx, sz, new Int32Array(W*H));
   const wallAt = (x,y) => !inB(x,y) || map[y*W+x] === 0;
-  const safeToBlock = c => { S.propBlock[c] = 1; const dd = bfsFrom(sx, sz, new Int32Array(W*H)); let ok = true;
+  const safeToBlock = c => { S.propBlock[c] = 1; const dd = bfsFrom(sx, sz, new Int32Array(W*H));
+    let ok=!S.arch||[S.merchant,S.altar,S.prison].every(o=>!o||
+      DIRS.slice(0,4).some(([dx,dz])=>dd[(o.z+dz)*W+o.x+dx]<9999));
     for(let i=0;i<W*H;i++) if(base[i]!==9999 && !S.propBlock[i] && dd[i]===9999){ ok = false; break; }
     if(!ok) S.propBlock[c] = 0; return ok; };
   const doorNear = (x,y,r) => { for(let j=-2;j<=2;j++) for(let i=-2;i<=2;i++){ const X=x+i, Y=y+j; if(!inB(X,Y) || map[Y*W+X]!==1) continue;
@@ -9314,6 +9334,7 @@ function nightBind(){
   let best=-1,score=Number.MAX_VALUE;
   const old=monsters.find(m=>m.mini);
   const avoid=[...items,...chests,...S.traps,...monsters.filter(m=>m!==old),S.prison,S.merchant,S.altar,S.arch&&S.rooster].filter(Boolean);
+  if(S.arch)for(const [x,z] of S.arch.shots)avoid.push({x,z});
   for(const i of floorCells()){
     const x=i%W,z=(i/W)|0,d=hyp(x-stairs.x,z-stairs.y);
     if(reach[i]>=9999 || reach[i]<=3 || !walkable(x,z) || d>7 || S.gates.has(i) || avoid.some(m=>hyp(m.x-x,(m.z??m.y)-z)<.85))continue;
@@ -12843,6 +12864,8 @@ function vaultFinish(){
   }
   if(S.arch){
     if([1,2,3,6,8].includes(v.depth))roadMasonryArt(v,S.arch);else roadCathedralArt(v,S.arch);
+    roadTraces(v,S.arch);
+    roadDreadMount(v,S.arch);
     roadBanks(v,S.arch);
   }
   if(v.shell.count())vaultPlace(v.shell,'Архитектура',new THREE.MeshStandardMaterial({
@@ -14780,11 +14803,26 @@ function roadPaper(d){
   };
   return p;
 }
-function roadPlan(d){
+function roadFixed(d){
   map.fill(0);
   const p=roadPaper(d);
   if([1,2,3,6,8].includes(d))roadMasonry(p);else roadCathedral(p);
-  return p.a;
+  // Keep the drowned basilica above the lower causeways. One eye-height
+  // is 1.1; half a tile per tread yields 0.175 between adjacent steps.
+  const a=p.a;
+  if(d===6){a.lifts[0][4]=1.75;p.shot(30,12.83,0,-.483).shot(30,7.77,-Math.PI,.083)}
+  if(d===8){a.lifts[0][4]=1.57;p.shot(27,21.86,Math.PI,-.39)}
+  if(d===9){a.lifts[0][4]=1.83;p.shot(24.47,18,1.56,-.39).shot(19.08,18,-1.57,.108)}
+  if(d===10){a.lifts[1][4]=1.58;p.shot(31,18,1.57,-.27)}
+  if(d===1)p.shot(21.53,20,-1.571,-.151);
+  if(d===5)p.shot(31,17,-Math.PI/2,-.08);
+  if(d===3)p.shot(9.02,14.95,-.464,-.66);
+  if(d===5)p.shot(28.41,16.36,1.321,-.295);
+  if(d===9)p.shot(18.8,18,-2.62,-.159);
+  return p;
+}
+function roadPlan(d){
+  return typeof roadVary==='function'&&typeof S!=='undefined'&&S ? roadVary(d) : roadFixed(d).a;
 }
 
 /* ------ masonry ------ */
@@ -14882,7 +14920,9 @@ function roadMasonry(p){
     for(const x of [24,29,40,44,51])p.mark('sluice',x,24,half);
     p.mark('gateWheel',42.5,11.5).mark('flumeMouth',7.5,13,half).mark('flumeMouth',52.5,24,-half);
     p.at(4,10).to(56,27).focus(31,18);
-    p.lift(3,7,21,10,.67,6).lift(38,8,10,8,1.22,5).lift(52,21,6,8,.74,4);
+    // Keep every deck level across its width. Steps start beyond the last
+    // abutment and finish before reaching the transverse bridge at the elbow.
+    p.lift(3,7,23,10,.67,4).lift(38,8,10,8,1.22,5).lift(53,21,5,8,.74,4);
     p.shot(10,10.81,-1.895,.049).shot(24,10,-Math.PI,.041).shot(28.32,18.5,-1.49,.056).shot(39.45,12,-1.46,.13);
     break;
   }
@@ -15192,17 +15232,20 @@ function roadMasonryArt(v,a){
   }
   function sluice(F,m){
     const gate=m.type==='flumeMouth',brick=0x6f7764;
+    // The arch follows the raised causeway. The feet and grilles must stay
+    // submerged in the continuous pool, including at the high inlet.
+    const bed=-.49-(typeof roadHeight==='function'?roadHeight(m.x,m.z):0);
     for(const s of [-1,1]){
-      F.box(s*1.327,-.417,.031,.279,1.892,.331,brick,.91,.022);
+      F.box(s*1.327,bed,.031,.279,1.475-bed,.331,brick,.91,.022);
       for(const y of [.064,1.387])F.box(s*1.33,y,.034,.351,.145,.388,top,.91,.019);
       F.box(s*1.33,1.515,0,.274,.087,.374,steel,.95);
     }
     span(F,1.194,1.562,.717,.292,.317,9,brick);
     if(gate){
-      F.box(0,-.351,.121,2.389,1.951,.223,iron,.39);
+      F.box(0,bed,.121,2.389,1.6-bed,.223,iron,.39);
       for(let j=-5;j<=5;j++){
         const u=.206*j;
-        F.box(u,-.38,.257,.077,1.956+.691*Math.sqrt(1-(u/1.211)**2),.079,steel,.93);
+        F.box(u,bed,.257,.077,1.576-bed+.691*Math.sqrt(1-(u/1.211)**2),.079,steel,.93);
       }
       for(const y of [.17,1.304])F.box(0,y,.305,2.372,.094,.069,iron,1.2);
     }else{
@@ -15328,9 +15371,9 @@ function roadCathedral(p){
     p.oval(47,16,3,3).path([[52,27],[55,22],[54,18],[50,15]],2);
     p.path([[46,6],[50,6],[52,10]],2).oval(53,10,4,4).oval(55,13,2,2);
     p.path([[49,16],[53,12]],2).rock(51,11);
-    for(const x of [8,11,13])p.mark('adit',x,24.5,E,2);
-    for(const x of [12,16,18])p.mark('adit',x,9.5,E,2);
-    for(const x of [38,41,44])p.mark('adit',x,12.5,E,2);
+    for(const x of [8,10])p.mark('adit',x,24.5,E,2);
+    for(const x of [12,15,16])p.mark('adit',x,9.5,E,2);
+    for(const x of [38,40,44])p.mark('adit',x,12.5,E,2);
     for(const z of [22,25])p.mark('adit',40.5,z,N,2);
     p.mark('clay',27.5,16.5,0,2).mark('clay',45.5,24.5,0,2).mark('clay',8.5,11.5,0,2);
     p.lift(12,4,17,6,.87,5).lift(44,4,13,9,1.05,5);
@@ -15434,9 +15477,9 @@ function roadCathedral(p){
       p.rock(x,z,2,2);p.mark('stack',x+.5,z+.5,0,2);
     }
     p.mark('kiln',29.5,17.5,0,4);
-    for(const [x,z,w] of [[16.5,8.5,2],[24.5,8.5,2],[16.5,18,1],[23.5,18,1],
-                            [16.5,26.5,2],[25.5,26.5,2],[34.5,13,1],[43.5,13,1],
-                            [34.5,22.5,2],[42.5,22.5,2]])p.mark('frame',x,z,E,w);
+    for(const [x,z,w] of [[16.5,8.5,2],[24.5,8.5,2],[16.5,18,1],[23.27,18,1],
+                            [16.5,26.5,2],[25.5,26.5,2],[34.76,13,1],[42.24,13,1],
+                            [34.76,22.5,2],[42.24,22.5,2]])p.mark('frame',x,z,E,w);
     p.lift(26,11,8,14,1.17,6).lift(50,15,8,6,.67,4);
     p.shot(14,18,E,-.04).shot(19.2,8.5,E,-.12).shot(24.68,17.63,E,.118)
       .shot(35,22.5,E,-.12).shot(40,13,Wd,-.06);
@@ -15585,7 +15628,14 @@ function roadAdit(F,x,z,w){
   F.box(0,h,0,w+.28,.235,.284,wood,1.13,.027);
   F.box(-.05,h+.22,-.064,w+.19,.091,.224,end,.86);
   for(const s of [-1,1]){
-    const a=s*(w/2-.053);
+    const a=s*(w/2-.053),[X,_,Z]=F.pt(s*(w/2+.5),0,0);
+    // A cross-cut may have removed the near wall, especially on the way back.
+    // Terminate that end in a roof socket instead of a post in the doorway.
+    if(map[T(Z)*W+T(X)]||S.secret&&(S.secret.x===T(X)&&S.secret.y===T(Z))){
+      F.box(a,h+.221,0,.209,Math.max(.147,vaultAt(X,Z)-h),.234,wood,.94);
+      F.box(a,h+.243,0,.263,.077,.263,iron,1.21,.011);
+      continue;
+    }
     F.beam([a+.057*s,-.043,.034],[a,h+.06,0],.193,wood,1.13);
     F.beam([a,1.508,.003],[a-.54*s,h+.022,.003],.151,end,.87);
     F.box(a,.007,0,.235,.21,.268,coal,1.19,.019);
@@ -15828,7 +15878,7 @@ function roadHearth(v,x,z){
     F.box(0,2.427,.118,3.905,.229,.226,soot,1.21,.028);
     for(const s of [-1,1])F.box(.681*s,2.668,.017,.527,1.74,.22,cut,1.1,.029);
   }
-  for(const [x0,x1,Z,n] of [[16.5,24.5,8.5,2],[16.5,23.5,18,1],[16.5,25.5,26.5,2],[34.5,43.5,13,1],[34.5,42.5,22.5,2]]){
+  for(const [x0,x1,Z,n] of [[16.5,24.5,8.5,2],[16.5,23.27,18,1],[16.5,25.5,26.5,2],[34.76,42.24,13,1],[34.76,42.24,22.5,2]]){
     const F=v.shell.frame(x0,Z);
     for(const side of [-1,1]){
       const d=(n*.5+.072)*side;
@@ -16072,6 +16122,1369 @@ function roadSettle(){
   if(stairs.count())vaultPlace(stairs,'Ступени',TM.floor,false,ranges);
   for(const [k,name] of [[sides,'Подступёнки'],[line,'Стёртая грань']])if(k.count())
     vaultPlace(k,name,new THREE.MeshStandardMaterial({map:DETAIL.map,vertexColors:true,side:THREE.DoubleSide,roughness:.98}));
+}
+
+/* ------ traces ------ */
+/* Things left behind. The existing tomb and pew supply solid support.
+   The wreck and crucible occupy only the two actual gaps. All four vignettes
+   share the shell and ember batches, without new lights, pickups or collisions. */
+function roadTraces(v,a){
+  if(v.depth!==a.d)return;
+  if(a.d===1){
+    const t=a.marks.find(m=>m.type==='graveUrn');
+    if(t)roadWreath(v,t);
+  }else if(a.d===3){
+    const m=a.marks.find(m=>m.type==='flumeMouth'&&m.x<20);
+    if(m&&a.voids[W*13+10]==='water')roadAxle(v,m);
+  }else if(a.d===5){
+    const row=(S.props||[]).filter(p=>p.t==='pew'&&Math.abs(p.z-17)===1);
+    const p=row.find(p=>p.x===27&&p.z===16)||row.find(p=>p.x<30);
+    if(p)roadLeaves(v,p);
+  }else if(a.d===9){
+    const t=a.marks.find(m=>m.type==='frame'&&m.x===16.5&&m.z===18);
+    if(t&&a.voids[W*20+20]==='lava')roadLadle(v,t);
+  }
+}
+
+// A funeral wreath leans against the western step. Three ribbons were cut
+// from one red strip. One end has caught on the drips of a guttered candle.
+function roadWreath(v,m){
+  const F=v.shell.frame(m.x-.985,m.z,-1,0),B=v.ink.frame(m.x-.985,m.z,-1,0);
+  const hazel=0x5c4331,ever=0x34624e,leaf=0x63805a,red=0xc0342f,ivory=0xffdb9f;
+  const at=(a,r,d=0)=>{
+    const y=.572+Math.sin(a)*r;
+    return [Math.cos(a)*r,y,.126-y*.258+d];
+  };
+  for(let i=0;i<18;i++){
+    const a=PI*i/9,b=a+PI/9;
+    F.rod(at(a,.405),at(b,.405),.058,.064,hazel,1.08,5,false);
+    F.rod(at(a,.444,.027),at(b,.444,.027),.027,.023,i%2?ever:hazel,1.22,4,false);
+    for(const s of [-1,1]){
+      const r=.418+s*.081,t=a+s*.113;
+      const A=at(a-.16,.412,.046),D=at(t+.26,r+.073*s,.061);
+      const C=at(t+.056,r,.118);
+      F.plate([A,at(t+.11,r-.044,.05),D,C],s===1?leaf:ever,i%3===0?1.13:1.41);
+      F.plate([A,C,D,at(t+.023,r+.062,.063)],s===1?ever:leaf,i%2===0?1.22:.98);
+    }
+    if(i%4===0){
+      const [x,y,z]=at(a,.412,.119);
+      for(let j=0;j<5;j++){
+        const t=j*2*PI/5,p=(u,r,h)=>[x+r*Math.cos(u),y+r*Math.sin(u),z+h];
+        F.plate([[x,y,z],p(t-.66,.052,.025),p(t,.101,.048),p(t+.71,.062,.032)],ivory,1.14+.112*(j%3));
+      }
+      F.rod([x,y,z],[x,y,z+.052],.039,.028,0xd78d2d,1.31,5);
+    }
+  }
+  for(const s of [-1,1]){
+    const left=[.023*s,.909,.063],corner=[.29*s,1.078,.097],right=[.24*s,.904,.13];
+    F.plate([left,corner,right],red,1.43);
+    F.plate([left,right,[.111*s,.846,.137]],0x892031,1.26);
+    const pt=(i,r)=>[s*(.011+.052*i+r*.123),.958-i*.117,.142+Math.sin(i*1.6)*.036+.011*i];
+    for(let i=0;i<(s>0?5:3);i++)F.plate([pt(i,0),pt(i,1),pt(i+1,1),pt(i+1,0)],red,[1.36,.97,1.61,1.04,1.21][i]);
+  }
+  F.rod([0,.956,.129],[0,.956,.197],.083,.067,0xc3894b,1.22,6);
+  for(const [u,d,h] of [[-.727,-.104,.219],[-.926,-.08,.126],[.766,-.12,.326],[.954,-.12,.177]]){
+    const y=.334;
+    F.rod([u,y,d],[u,y+h,d],.068,.057,0xe7be8c,1.21,7);
+    F.rod([u+.027,y+h-.115,d+.055],[u+.023,y+h-.012,d+.052],.016,.031,0xd4a87c,1.26,5);
+    F.rod([u,y+h,d],[u+.009,y+h+.038,d],.012,.011,0x211c1e,1.14,4);
+    if(h>.3)B.rod([u,y+h+.034,d],[u-.014,y+h+.148,d],.031,.003,0xffcb82,1.14,5);
+  }
+}
+
+// The wheel is tilted on a broken axle. Two detached spokes and the snapped
+// end of a cart bed have caught against the masonry below the bridge.
+function roadAxle(v,m){
+  const x=m.x+2.428,z=m.z+.044,F=v.shell.frame(x,z,0,1);
+  // The flooded surface is level even where the dry bank climbs a terrace.
+  const level=typeof roadHeight==='function'?roadHeight(x,z):0;
+  const oak=0x845339,split=0xdb9d5a,wet=0x553d34,rim=0x8c7967,iron=0x483e38;
+  const wheel=(a,r,t=0)=>[Math.cos(a)*r-.112,.285+Math.sin(a)*r-level,.361-.258*Math.sin(a)*r+t];
+  const center=wheel(0,0);
+  for(let i=0;i<14;i++){
+    if(i===2||i===3)continue;
+    const a=i*PI/7,b=a+PI/7;
+    // Bent tire continues over the break.
+    F.beam(wheel(a,.674),wheel(b,.674),.104,i%3?oak:wet,1.42);
+    F.rod(wheel(a,.741),wheel(b,.741),.029,.028,rim,1.3,5,false);
+    if(i%2===0){
+      const t=i===4?.4:i===2?.391:.653;
+      F.beam(center,wheel(a,t),.067,i===4?split:oak,1.25);
+      if(t<.5)F.beam(wheel(a,t),wheel(a+.062,t+.109),.027,split,1.42);
+    }
+  }
+  F.beam(wheel(PI*2/7,.741),wheel(PI*2.83/7,.809),.039,rim,1.34);
+  F.beam(wheel(PI*4/7,.741),wheel(PI*3.4/7,.732),.048,rim,.97);
+  F.beam(wheel(0,0,-.499),[.019,-.178-level,.064],.093,wet,1.22);
+  F.rod(wheel(0,0,-.972),wheel(0,0,.146),.097,.143,oak,1.13,7);
+  F.rod(wheel(0,0,.104),wheel(0,0,.188),.153,.143,iron,1.41,7);
+  F.rod(wheel(0,0,.174),wheel(0,0,.217),.072,.066,split,1.35,7);
+  for(let i=0;i<5;i++){
+    const d=-.963+.191*i,t=-level;
+    F.beam([-1.188,.427+t-.073*i,d],[.997,-.146+t-.04*i,d],.187,oak,1.15+.16*(i%3));
+    if(i%2===0)F.beam([-1.24,.453+t-.073*i,d],[-1.445,.516+t-.075*i,d-.049],.094,split,1.14);
+  }
+  for(const u of [-.815,.629])F.beam([u,.319-.249*(u+.835)-level,-1.153],[u,-.191-.177*u-level,.188],.161,wet,1.32);
+  // Staves of the leaking cask. Angular hoops break the silhouette above water.
+  const c=[.771,-.143-level,.746];
+  const p=t=>[c[0]+t*.19,c[1]+t*.469,c[2]-t*.11];
+  F.rod(p(-.852),p(.107),.231,.31,oak,1.23,9);
+  F.rod(p(.107),p(.844),.31,.243,split,.96,9);
+  for(const [u,r] of [[-.14,.314],[.638,.278]])F.rod(p(u),p(u+.087),r,r-.009,iron,1.32,9);
+  F.rod(p(.857),p(.922),.233,.212,wet,.81,9);
+  for(let j=0;j<5;j++){
+    const u=.601+j*.109;
+    F.rod([u,.201-level,.548],[u+.043,.283-level+.124*(j%2),.546],.037,.015,split,1.12,4);
+  }
+}
+
+// An interrupted reading. The opened codex rests on its own boards and the
+// existing pew back. The two rubricated leaves rise toward a folded gutter.
+function roadLeaves(v,p){
+  const F=v.shell.frame(p.x,p.z,1,0),parchment=0xffe6aa,edge=0xd4aa6e,
+    oxblood=0xb0201d,ink=0x41231d,brown=0x753328,bronze=0xe6a244;
+  // Split every painted stroke where the parchment folds. Long rules
+  // otherwise sink through the curve of the page as the camera moves.
+  const page=(u,t,y=0)=>{
+    const a=Math.abs(u)/.071,i=Math.floor(a);
+    const bend=Math.sin(i*PI/5)*(1-a+i)+Math.sin((i+1)*PI/5)*(a-i);
+    return [u,.51+t*.371+.024*bend+y*.5,.171-t*.248+.042*bend+y];
+  };
+  for(const s of [-1,1]){
+    const rect=(a,b,c,d,h,col,l)=>{
+      for(let j=0;j<6;j++){
+        const left=Math.max(a,j*.071),right=Math.min(c,(j+1)*.071);
+        if(right-left>.0001)F.plate([page(s*left,b,h),page(s*right,b,h),page(s*right,d,h),page(s*left,d,h)],col,l);
+      }
+    };
+    rect(0,-.038,.386,1.053,-.046,brown,1.37);
+    rect(0,-.014,.365,1.019,-.021,edge,1.17);
+    for(let i=0;i<5;i++){
+      const a=i*.071,b=(i+1)*.071;
+      rect(a,0,b,1,0,parchment,[1.15,1.39,1.44,1.35,1.23][i]);
+      F.plate([page(a*s,0,0),page(b*s,0,0),page(b*s,-.013,-.024),page(a*s,-.013,-.024)],edge,1.18);
+    }
+    for(const t of [.062,.94])rect(.044,t,.316,t+.016,.004,bronze,1.18);
+    rect(.307,.065,.315,.943,.005,oxblood,1.31);
+    // Each line is a hand-broken cluster of marks, with a large red initial.
+    for(let j=0;j<7;j++){
+      const t=.148+.109*j,first=s<0&&j>3,dx=(j%3)*.016;
+      rect(.051,t,first?.151:.192+dx,t+.022,.006,j===6?oxblood:ink,1.29);
+      if(!first)rect(.215+dx,t,.281-.018*(j%2),t+.022,.007,ink,1.07);
+    }
+    if(s<0){
+      rect(.191,.549,.287,.87,.008,oxblood,1.41);
+      rect(.213,.596,.266,.835,.011,bronze,1.31);
+      rect(.231,.664,.249,.791,.014,oxblood,1.29);
+    }
+    for(const t of [.038,.976])F.rod(page(.374*s,t,-.055),page(.375*s,t,.003),.018,.015,bronze,1.65,5);
+  }
+  F.rod([0,.47,.137],[0,.917,-.128],.033,.031,brown,1.12,6);
+  const tie=[[.014,.779,-.005],[.009,.511,.184],[.014,.413,.195],[.032,.311,.183],[.051,.235,.215]];
+  for(let i=0;i<tie.length-1;i++){
+    const [u,y,d]=tie[i],[x,h,z]=tie[i+1];
+    F.plate([[u-.017,y,d],[u+.017,y,d],[x+.017,h,z],[x-.017,h,z]],oxblood,i%2?1.52:1.28);
+  }
+  F.rod([.052,.216,.214],[.052,.217,.237],.044,.045,0x842025,1.38,7);
+  F.rod([.052,.216,.236],[.052,.217,.241],.023,.022,bronze,1.18,6);
+  // A torn fragment is trapped against the upright. A second sheet rests
+  // on the flags only if it cannot conceal a hazard or a real pickup.
+  const inside=p.z<17?-1:1;
+  F.plate([[.406*inside,.47,.151],[.248*inside,.465,.126],[.316*inside,.29,.19],[.372*inside,.39,.188]],edge,1.28);
+  const clear=![...items,...chests,...hazards,...S.traps].some(q=>hyp(q.x-p.x-.68,(q.z??q.y)-p.z)<(q.r||0)+.73);
+  if(!clear)return;
+  const leaf=(u,w,h=.016)=>[u*.937-.32*w-.258*inside,h,.74+.32*u+.937*w];
+  F.plate([leaf(-.188,-.161),leaf(.136,-.161),leaf(.136,.194),leaf(-.188,.194)],edge,1.34);
+  F.plate([leaf(.136,-.161),leaf(.203,-.166,.058),leaf(.251,.138,.042),leaf(.136,.194)],parchment,1.07);
+  for(let i=0;i<5;i++){
+    const t=-.087+i*.049;
+    F.plate([leaf(-.128,t,.02),leaf(.091,t,.02),leaf(.091,t+.013,.02),leaf(-.128,t+.013,.02)],i===0?oxblood:ink,1.13);
+  }
+}
+
+// A split lifting chain leaves the casting ladle off balance. The cup and
+// its clinker are static. Only the furnace-coloured channels retain heat.
+function roadLadle(v,m){
+  const x=m.x+3.38,z=m.z+2.608,F=v.shell.frame(x,z,0,-1),B=v.ink.frame(x,z,0,-1);
+  const iron=0x624239,soot=0x3f2830,rust=0xa4643b,band=0xbf8862,fire=0xff5e1c;
+  // Rotate the individual courses around the trunnion axis.
+  const point=(u,y,d)=>[.846*u+.533*y,.927+.846*y-.533*u-.189*d,d+.189*y];
+  const rim=(a,r,y)=>point(Math.cos(a)*r,y,Math.sin(a)*r);
+  const profile=[[-.527,.349,soot],[-.449,.437,rust],[-.39,.458,iron],[-.161,.514,iron],
+      [-.134,.552,band],[-.062,.565,soot],[-.036,.542,rust],[.281,.62,iron],[.323,.672,band],
+      [.442,.674,rust],[.459,.539,iron],[.297,.525,soot]];
+  for(let j=0;j<10;j++){
+    const a=PI*j/5,b=PI*(j+1)/5;
+    for(let i=1;i<profile.length;i++){
+      const [y,r,c]=profile[i-1],[h,s]=profile[i];
+      F.plate([rim(a,r,y),rim(b,r,y),rim(b,s,h),rim(a,s,h)],c,1.09+.14*(j%3));
+    }
+    F.plate([point(0,-.527,0),rim(a,.349,-.527),rim(b,.349,-.527)],soot,1.08);
+    B.plate([point(0,.307,0),rim(a,.532,.307),rim(b,.532,.307)],fire,.71+.137*(j%3));
+    F.rod(rim(a,.562,-.104),rim(a,.589,-.104),.037,.029,band,1.32,5);
+  }
+  // Alternate broadside and edge-on chain links. A broken end hangs below
+  // its pivot and the matching part remains attached to the crossbeam.
+  const H=vaultAt(x,z)+.216;
+  F.beam([-1.23,H-.387,0],[1.23,H-.387,0],.217,iron,1.26);
+  for(const s of [-1,1]){
+    const pin=point(s*.683,.146,0);
+    F.rod(point(s*.456,.146,0),pin,.134,.097,rust,1.13,8);
+    F.rod(pin,point(s*.749,.146,0),.122,.093,band,1.32,6);
+    const top=H-.39,X=pin[0],Z=pin[2];
+    F.beam([X,top,0],[X,H+.926,0],.194,soot,1.29);
+    const rope=(y0,y1)=>{
+      const n=Math.max(2,Math.round((y1-y0)/.234)),dy=(y1-y0)/n;
+      for(let j=0;j<n;j++){
+        const at=i=>{
+          const t=i*PI/3,u=.078*Math.cos(t);
+          return [X+(j%2?.28:1)*u,y0+dy*(j+.5+.647*Math.sin(t)),Z+(j%2?1:.18)*u];
+        };
+        for(let i=0;i<6;i++)F.rod(at(i),at(i+1),.027,.027,j%2?rust:band,1.17,4,false);
+      }
+    };
+    if(s<0)rope(pin[1],top);
+    else{rope(pin[1]-.476,pin[1]);rope(top-1.618,top)}
+  }
+  const lip=point(.671,.448,.052),p=lip[0],q=lip[1],r=lip[2];
+  const trail=[[p-.21,q+.155,r],[p+.043,q-.04,r+.063],[p+.137,q-.218,r+.118],[p+.205,-.25,r+.142],[p+.242,-.56,r+.138],[p+.236,-.85,r+.15]];
+  for(let i=0;i<trail.length-1;i++){
+    const a=trail[i],b=trail[i+1],w=.154-.022*i;
+    F.rod(a,b,w,w-.019,i<2?rust:soot,1.19,7);
+    if(i<4)B.rod([a[0],a[1],a[2]+w*.88],[b[0],b[1],b[2]+w*.78],w*.37,w*.19,fire,.96-.16*i,5);
+  }
+}
+
+/* ------ dread ------ */
+/* A draught in the nave. The weather lives on the actual beams, over stone
+   and under the measured vault. The floor keeps no event data in its save.
+   Everything uses the play clock and a private seed, including on the ascent.
+   One transparent mesh when active, no lights, sprites, timers or extra passes. */
+function roadDreadMount(v,a){
+  const stamp=hashStr(S.seed+'!draft!'+S.cycle+'!'+v.depth+(S.road.up?'!up':''));
+  const r=mulberry32(stamp),sites=[],d=a.d;
+  const dry=(x,z)=>walkable(T(x),T(z))&&!S.gates.has(T(z)*W+T(x));
+  const add=(kind,x,z,dx=0,dz=1,rare=false)=>{
+    if(!dry(x,z))return;
+    if(rare)for(const h of [-1.4,-.8,.8,1.4])if(!dry(x+h*dx,z+h*dz))return;
+    if(sites.some(s=>s.kind===kind&&hyp(s.x-x,s.z-z)<2.1))return;
+    sites.push({kind,x,z,dx,dz,rare,seed:r()*1000,used:false});
+  };
+  // Only clues attached to this plan are eligible. No guesses based on the
+  // level number for an old save, a mixed floor, or the winch on VII.
+  for(const m of a.marks){
+    const {x,z,type}=m;
+    switch(type){
+      case 'graveUrn':add('rooks',x-1.36,z-1.27,0,1);break;
+      case 'oakVault':add('sand',x,z+.34);break;
+      case 'cellarPress':
+        add('sand',x-2.67,z+.4);add('sand',x+2.66,z-.4);
+        add('lamps',x-3.98,z,0,1,true);break;
+      case 'raceBridge':
+        add('drip',x+.09,z+.12);
+        if(m.rot===0)add('tracks',x,z,0,1,true);break;
+      case 'adit':add('sand',x-.09,z+.25);break;
+      case 'nave':
+        if(x>24&&x<35){add('lamps',x<30?x+1.6:x-1.6,z,0,1,true);add('paper',x-.62,z-.17,0,1);}
+        break;
+      case 'drownedArc':
+        add('drip',x+.21,z-.12);
+        if(!m.rot)add('tracks',x,z,1,0,true);break;
+      case 'prism':
+        for(const [u,w] of [[-1,0],[1,0],[0,1],[0,-1]])add('shards',x+u*1.14,z+w*1.14);
+        break;
+      case 'ritualGate':
+        add('sand',x+.21,z-.24);
+        add('lamps',x,z,m.rot?1:0,m.rot?0:1,true);break;
+      case 'ritualStone':add('lamps',x<30?x-2:x+2,z,0,1,true);break;
+      case 'frame':add('sparks',x+.12,z+.14);break;
+      case 'portal':add('sand',x,z-.32);break;
+      case 'ward':if(z<18)add('lamps',x,18,0,1,true);break;
+    }
+  }
+  if(d===1&&S.nightYard){
+    const y=S.nightYard,at=nightYardIndex(y),n=at(45,20+y.shift);
+    add('rooks',n%W,(n/W|0),-y.dz,y.dx);
+  }
+  // An old fall on the way home can shed a last stream of plaster.
+  if(S.road.up&&d!==1)for(const p of S.road.falls){
+    for(const [dx,dz] of DIRS.slice(0,4))if(dry(p.x+dx,p.y+dz)){
+      add('sand',p.x+.66*dx,p.y+.66*dz);break;
+    }
+  }
+  if(!sites.length)return;
+  const rare=r()<(S.road.up?.61:.32);
+  v.dread={sites,rare,stamp,now:S.time,next:S.time+(d===1?.83:1.55),count:0,
+    live:null,mesh:null,quiet:0};
+}
+// Batched non-indexed triangles. Draw range and attribute upload both stop at
+// the last active vertex. Vertex alpha provides the penumbra of a distant glow.
+function roadDreadBatch(v,d){
+  const cap=6600,g=new THREE.BufferGeometry(),mat=new THREE.MeshBasicMaterial({
+    vertexColors:true,transparent:true,side:THREE.DoubleSide,depthTest:true,depthWrite:false
+  });
+  mat.forceSinglePass=true;
+  const pos=new THREE.BufferAttribute(new Float32Array(cap*3),3),
+        col=new THREE.BufferAttribute(new Float32Array(cap*4),4);
+  for(const q of [pos,col])q.setUsage(THREE.DynamicDrawUsage);
+  g.setAttribute('position',pos);g.setAttribute('color',col);
+  const mesh=d.mesh=new THREE.Mesh(g,mat);mesh.name='Сквозняк';
+  mesh.frustumCulled=false;mesh.visible=false;
+  v.owned.push(g,mat);levelGroup.add(mesh);
+  let count=0;
+  function vertex(p,c,a){
+    pos.setXYZ(count,p[0],p[1],p[2]);
+    col.setXYZW(count,c[0],c[1],c[2],a);count++;
+  }
+  const tri=(a,b,c,k,op)=>{
+    if(op<.002||count+3>cap)return;
+    vertex(a,k,op);vertex(b,k,op);vertex(c,k,op);
+  };
+  const quad=(a,b,c,e,k,op)=>{tri(a,b,c,k,op);tri(a,c,e,k,op)};
+  // A soft patch in the horizontal plane or facing the viewer. Entirely in
+  // scene space, thus occluded by walls, distant piers and the player's hand.
+  function blur(x,y,z,w,h,c,op,up=false){
+    if(op<.002||count+30>cap)return;
+    const u=up?Math.cos(S.P.yaw):1,b=up?-Math.sin(S.P.yaw):0;
+    const at=i=>{
+      const a=i*.2*PI,p=w*Math.cos(a),q=h*Math.sin(a);
+      return [x+u*p,y+(up?q:0),z+b*p+(up?0:q)];
+    };
+    let old=at(0);
+    for(let i=1;i<=10;i++){
+      const pt=at(i);vertex([x,y,z],c,op);vertex(old,c,0);vertex(pt,c,0);old=pt;
+    }
+  }
+  function streak(x,y,z,h,w,c,op){
+    const dx=Math.cos(S.P.yaw)*w,dz=-Math.sin(S.P.yaw)*w;
+    quad([x-dx,y,z-dz],[x+dx,y,z+dz],[x+dx*.29,y+h,z+dz*.29],[x-dx*.29,y+h,z-dz*.29],c,op);
+  }
+  return {tri,quad,streak,blur,begin(){count=0;mesh.visible=false;},
+    flush(){
+      g.setDrawRange(0,count);mesh.visible=count>0;
+      for(const field of [pos,col]){
+        field.clearUpdateRanges?.();field.addUpdateRange?.(0,field.itemSize*count);field.needsUpdate=true;
+      }
+    }};
+}
+const roadDreadLife={rooks:2.55,sand:2.53,drip:2.85,shards:3.62,sparks:2.84,paper:4.7,tracks:5.63,lamps:4.89};
+const roadDreadSound={rooks:'gust',sand:'grind',drip:'drop',shards:'shard',sparks:'vent',paper:'breath',tracks:'wash',lamps:'breath'};
+function roadDreadStep(d){
+  if(mode!=='play'||S.over||!S.arch)return;
+  const P=S.P,t=S.time;
+  if(!d.live){
+    if(t<d.next||d.count>=3)return;
+    d.next=t+.2;
+    if(P.candle<=0||S.lastCombat!=null&&t-S.lastCombat<2.8||
+       monsters.some(m=>!m.ally&&m.awake&&hyp(m.x-P.x,m.z-P.z)<4.5))return;
+    const fx=-Math.sin(P.yaw),fz=-Math.cos(P.yaw);
+    let best=null,score=-Infinity;
+    for(const o of d.sites){
+      if(o.used||o.rare&&!d.rare)continue;
+      const x=o.x-P.x,z=o.z-P.z,l=hyp(x,z),front=(fx*x+fz*z)/l;
+      if(l<(o.rare?2.45:1.38)||l>(o.kind==='rooks'?6.8:o.rare?5.7:4.56)||
+          front<(o.rare?.62:.72)||!los(P.x,P.z,o.x,o.z))continue;
+      if(!vis[T(o.z)*W+T(o.x)])continue;
+      const k=(o.rare?5:0)-Math.abs(l-3.7)-Math.abs(front-.88);
+      if(k>score){best=o;score=k;}
+    }
+    if(!best)return;
+    best.used=true;d.count++;if(best.rare)d.rare=false;
+    d.live=best;d.now=t;d.quiet=0;
+    // Do not play a combat cue. Invoke the existing quiet, spatial weather
+    // bus at this event's actual position; volume and mute stay in charge.
+    SFX.p.ambience({sound:roadDreadSound[best.kind],source:best,k:.61});
+  }
+  const o=d.live,age=t-d.now;
+  const life=roadDreadLife[o.kind];
+  // The lights go out when overtaken, never fly through the observer.
+  if(!d.quiet&&(P.candle<=0||hyp(P.x-o.x,P.z-o.z)<(o.rare?1.73:.77)||
+    (S.lastCombat!=null&&t-S.lastCombat<.37)))d.quiet=t;
+  if(age>life||d.quiet&&t-d.quiet>.39){
+    d.live=null;d.next=t+(o.rare?18:10)+(o.seed%7);
+    if(d.mesh)d.mesh.visible=false;
+    return;
+  }
+  roadDreadDraw(d,o,age,d.quiet?1-(t-d.quiet)/.39:1);
+}
+function roadDreadDraw(d,o,t,level){
+  const b=d.batch||(d.batch=roadDreadBatch(vault,d));b.begin();
+  const life=roadDreadLife[o.kind];
+  if(t<0||t>life){b.flush();return;}
+  const fade=(a,h=.26)=>clamp(a/h,0,1),alpha=level*fade(t)*fade(life-t,.48);
+  const {tri,quad,streak,blur}=b;
+  const {x,z,dx,dz,kind,seed}=o;
+  const r=i=>hash3(i,seed,41),sin=Math.sin,cos=Math.cos,ground=roadStand(x,z),
+        high=roadHeight(x,z)+vaultAt(x,z)-.06;
+  const dark=[.005,.006,.009],ash=[.41,.335,.283],ice=[.37,.66,.92],gold=[1,.64,.26];
+  const spot=(u,w,y)=>[x+dx*u+dz*w,y,z+dz*u-dx*w];
+  if(kind==='sand'||kind==='drip'){
+    const wet=kind==='drip',fuel=S.P.candle/CANDLE_MAX;
+    for(let i=0;i<(wet?3:42);i++){
+      const wait=wet?[0,.22,1.21][i]:r(i*6)*.75,
+            life=Math.sqrt((high-ground)/4.91),a=t-wait;
+      if(a<=0||a>life+.94)continue;
+      const X=x+(r(i*6+1)-.5)*(wet?.08:.34),Z=z+(r(i*6+2)-.5)*(wet?.08:.22),Y=roadStand(X,Z);
+      const fall=Math.sqrt(Math.max(.12,(high-Y)/4.91));
+      if(a<fall){
+        const y=high-4.91*a*a;
+        streak(X,y,Z,Math.min(high-y,.056+a*(wet?.26:.041)),wet?.013:.0035+r(i*6+3)*.008,
+          wet?ice:i%6?ash:gold,alpha*(wet?.84:.18+.38*r(i+80))*fade(a,.09));
+        if(wet)blur(X,y,Z,.036,.048,ice,alpha*.67,true);
+      }else{
+        const h=a-fall,k=alpha*fade(.87-h,.44);
+        if(wet){
+          const p=(n,rad)=>[X+cos(n*.393)*rad,Y+.009,Z+sin(n*.393)*rad];
+          const size=.032+Math.sqrt(h)*.295;
+          blur(X,Y+.006,Z,size*1.16,size*.95,dark,k*.74);
+          for(let j=0;j<16;j++)quad(p(j,size),p(j+1,size),p(j+1,size-.012),p(j,size-.012),ice,k*.42);
+          for(let j=0;j<8;j++){
+            const flight=h*(.92+r(11+j)*.58),rise=flight*(1.71-4.91*flight);
+            if(rise>0)streak(X+cos(j*2.35)*h*.66,Y+rise,Z+sin(j*2.35)*h*.66,.03,.008,ice,k*.8);
+          }
+        }else{
+          const h2=h*(1+r(i+7)),rise=h2*(1.1-4.91*h2);
+          if(rise>0)streak(X+h2*.23,Y+rise,Z,.018,.006,ash,k*.61);
+          if(i%4===0)blur(X+h*.24,Y+.04+h*.25,Z,.27+h*.49,.14+h*.31,ash,k*.127,true);
+        }
+      }
+    }
+    if(!wet)for(let i=0;i<8;i++){
+      const u=t-r(i+3)*.7;
+      if(u>0&&u<1.6)blur(x+.18*sin(u*3+i),high-(high-ground)*Math.min(.95,u*.78),z,.23+u*.16,
+        .49+u*.16,ash,alpha*.085*fade(u)*fade(1.6-u)*(.5+fuel*.5),true);
+    }
+  }else if(kind==='sparks'||kind==='shards'){
+    const hot=kind==='sparks',light=hot?[1,.19,.035]:[.24,.72,1.08];
+    const c=hot?[1.34,.69,.19]:[.69,1.11,1.32];
+    const y0=ground+.036;
+    blur(x,y0,z,.49,.42,light,alpha*.28);
+    for(let i=0;i<(hot?36:20);i++){
+      const a=(t-r(i)*.83)/(hot?1.45:2.39);
+      if(a<=0||a>=1)continue;
+      const ang=i*2.4+a*(hot?2.1:5.3),radius=.13+.33*r(i+10)+a*.17;
+      const X=x+cos(ang)*radius,Z=z+sin(ang)*radius,
+        y=y0+(hot?2.6*(a**.72):1.88*(a**1.4))*(.56+.62*r(i+15)),k=alpha*fade(a,.21)*fade(1-a,.27);
+      if(hot){
+        streak(X,y,Z,.03+.091*r(i+21),.006+r(i+101)*.009,i%3?c:light,k*.81);
+        if(i%3===0)blur(X,y,Z,.117,.13,light,k*.36,true);
+      }else{
+        const l=.044+.089*r(i+40),a0=t*2.3+i;
+        const L=[X-.31*l*cos(a0),y,Z-.31*l*sin(a0)],
+              R=[X+.31*l*cos(a0),y,Z+.31*l*sin(a0)],
+              A=[X+.16*l,y+l,Z-.11*l],D=[X-.15*l,y-l*.57,Z+.1*l];
+        tri(L,A,R,i%3?light:c,k*.87);tri(L,D,R,dark,k*.65);
+        if(i%3===1)blur(X,y,Z,l*2,l*2,light,k*.26,true);
+      }
+    }
+  }else if(kind==='rooks'){
+    // Bank into the wind. Shoulder and wrist lag each other, the splayed
+    // outer primaries fold inward on each upstroke.
+    for(let j=0;j<4;j++){
+      const a=(t-j*.135)/1.98;
+      if(a<=0||a>=1)continue;
+      const u=-1.52+5.73*a+.52*r(j),h=ground+1.79+1.68*a+.35*r(j)-.17*sin(5*a+j);
+      const [X,Y,Z]=spot(u,.19+j*.45+.64*a*a,h),k=alpha*fade(a,.15)*fade(1-a,.26);
+      const q=2*PI*(a*(5.78+j*.18)+r(j)),bank=.25*sin(4*a+j),lift=.26*sin(q);
+      const p=(f,s,v)=>[X+dx*f+dz*s,Y+.16*f+v+bank*s,Z+dz*f-dx*s];
+      const A=p(.3,0,.026),C=p(.11,0,.08),D=p(-.205,0,-.013),B=p(.08,0,-.074);
+      quad(A,C,D,B,dark,k);tri(p(.17,0,.053),p(.18,0,-.016),p(.345,0,.012),dark,k);
+      for(const s of [-1,1]){
+        const mid=p(.073,.25*s,lift),elbow=p(-.132,.21*s,lift*.76),
+          tip=p(.005,.51*s,.43*sin(q-.64));
+        quad(C,mid,elbow,D,dark,k);tri(mid,tip,elbow,dark,k);
+        for(let i=0;i<5;i++){
+          const root=p(.06-.042*i,.23*s,lift*(1-.05*i));
+          const end=p(.076-i*.071,(.594-i*.021)*s,(.48-i*.024)*sin(q-.63));
+          tri(root,end,p(-.012-i*.068,(.542-i*.03)*s,(.46-i*.029)*sin(q-.71)),dark,k);
+        }
+        tri(B,p(-.285,.085*s,-.033),p(-.34,0,-.028),dark,k);
+      }
+    }
+  }else if(kind==='paper'){
+    // A folded missal leaf catches on the edge of a pew. Red rules and
+    // abbreviated lines move with the actual curved surface of the paper.
+    for(let i=0;i<3;i++){
+      const f=(t-i*.38)/3.85;if(f<=0||f>=1)continue;
+      const up=sin(PI*f),a=f*(4.4+i*.45)+i*.86,k=alpha*fade(f,.09)*fade(1-f,.08);
+      const [X,,Z]=spot(-.81+1.51*f+.16*i,-.37+.72*i+.31*sin(a));
+      const size=.86+i*.081,Y=roadStand(X,Z)+.029+up*(1.1+.18*i+.22*sin(a));
+      const p=(u,v)=>{
+        const pitch=up*(a*1.14+i),s=u*size,w=v*size,h=v*.49*sin(v*7+a)*up;
+        const z0=w*cos(pitch)+h*sin(pitch);
+        return [X+cos(a)*s-sin(a)*z0,Y+w*sin(pitch)-h*cos(pitch),Z+sin(a)*s+cos(a)*z0];
+      };
+      for(let j=0;j<6;j++){
+        const w=(j-3)*.061,l=w+.061;
+        quad(p(-.127,w),p(.127,w),p(.127,l),p(-.127,l),j===5?[.46,.31,.16]:[.68,.54,.34],k*.97);
+        if(j>0&&j<5){
+          const end=.054+.048*r(j+i);
+          quad(p(-.094,w+.013),p(end,w+.013),p(end,w+.023),p(-.094,w+.023),dark,k*.78);
+        }
+      }
+      quad(p(-.099,-.145),p(.012,-.145),p(.012,-.116),p(-.099,-.116),[.36,.018,.009],k*.99);
+    }
+  }else if(kind==='tracks'){
+    for(let i=0;i<7;i++){
+      const a=t-.36*i;if(a<=0||a>2.91)continue;
+      const side=i%2?-1:1,step=(i-3)*.454,k=alpha*fade(a,.14)*fade(2.91-a,1.2);
+      const [X,,Z]=spot(step,.12*side);
+      const Y=roadStand(X,Z)+.011;
+      const point=(u,w)=>[X+dx*u+dz*w*side,Y,Z+dz*u-dx*w*side];
+      const pad=(u,w,width,length,lag=0)=>{
+        const v=fade(a-lag,.14)*k;if(v<=0)return;
+        const at=i=>point(u+length*cos(i*PI/4),w+width*sin(i*PI/4));
+        for(let n=0;n<8;n++){
+          tri(point(u,w),at(n),at(n+1),dark,v*.93);
+          if(n<3||n===6)tri(at(n),at(n+1),point(u+length*.86*cos((n+.5)*PI/4),w+width*.73*sin((n+.5)*PI/4)),ice,v*.51);
+        }
+      };
+      blur(X,Y-.003,Z,.22,.21,[.046,.102,.127],k*.62);
+      pad(-.094,0,.048,.057);pad(-.033,.022,.031,.067,.039);pad(.032,.009,.071,.061,.079);
+      for(let n=0;n<5;n++)pad(.124-.009*n,-.045+n*.028,.019-.00165*n,.024-.0018*n,.11);
+      const h=a*(1.07-4.91*a);
+      if(h>0)for(let j=0;j<3;j++)streak(X+cos(j*2.16)*a,Y+h,Z+sin(j*2.16)*a,.019,.005,ice,k*.67);
+    }
+  }else if(kind==='lamps'){
+    // Three processional lamps on a draught. Their wicks go dark in sequence.
+    // No figure, enemy light or pickup is created behind them.
+    const frost=[.27,.79,.78],shine=[.86,1.26,1.09],brass=[.14,.093,.047];
+    for(let j=0;j<3;j++){
+      const a=(t-j*.576)/3.43;
+      if(a<=0||a>=1)continue;
+      const u=(a-.5)*3.54,w=.14*sin(6*a+j),[X,,Z]=spot(u,w),k=alpha*fade(a,.22)*fade(1-a,.17);
+      const H=roadHeight(X,Z),y=H+.96+.12*sin(2.23*a+j)+.055*sin(18*a+j),Y=roadStand(X,Z);
+      const fire=k*fade(.93-a,.21)*(.91+.063*sin(t*9+j));
+      const p=(h,r,i)=>[X+cos(i*PI/3)*r,y+h,Z+sin(i*PI/3)*r];
+      blur(X,Y+.017,Z,.69,.69,frost,fire*.23);
+      blur(X,y,Z,.63,.74,frost,fire*.117,true);
+      blur(X,y,Z,.256,.325,frost,fire*.45,true);
+      for(let n=0;n<6;n++){
+        quad(p(-.147,.139,n),p(-.147,.139,n+1),p(-.189,.071,n+1),p(-.189,.071,n),brass,k*.97);
+        tri(p(.108,.158,n),p(.108,.158,n+1),p(.227,.008,n),n%3===1?brass:dark,k*.96);
+        if(n%2===0)quad(p(-.15,.128,n),p(.114,.129,n),p(.114,.129,n+.123),p(-.15,.128,n+.123),dark,k);
+      }
+      const sway=sin(a*13+j)*.032;
+      for(const s of [-1,1]){
+        tri([X+dx*s*.082,y+.145,Z+dz*s*.082],[X+sway,y+.332,Z],[X+dx*s*.099,y+.145,Z+dz*s*.099],brass,k);
+        tri([X,y-.095,Z],[X+.028*s,y-.065,Z+.026*s],[X+sway,y+.069,Z],shine,fire);
+      }
+      streak(X,y-.095,Z,.139,.028,shine,fire);
+      for(let i=0;i<4;i++){
+        const f=(t*.63+i*.25)%1;
+        blur(X+sin(3*f+j)*.073-dx*f*.19,y+.22+f*.42,Z+cos(5*f)*.043-dz*f*.19,
+          .059+f*.081,.121+.21*f,frost,k*.18*(1-f),true);
+      }
+    }
+  }
+  b.flush();
+}
+
+/* ------ motion ------ */
+/* One continuous plane per basin, irrespective of how high its banks rise.
+   Motion and illumination share the candle's clock. There are no frame-time
+   mesh updates, new lights, game timers or additional draws. */
+function roadPool(kind,batch,v,a,mat){
+  const water=kind==='water',stream=water&&a.d===3,fire=kind==='lava',
+        key=stream?'race':kind,shaft=kind==='pit';
+  const write='\n#include <tonemapping_fragment>',normal='#include <normal_fragment_begin>';
+  function finish(m,tag,vertex,uniforms,normals,shade){
+    m.customProgramCacheKey=()=> 'road-basin-2-'+key+'-'+tag;
+    m.onBeforeCompile=sh=>{
+      sh.uniforms.rpLamp=waxLight.state;
+      if(uniforms)sh.uniforms.rpCrust={value:uniforms};
+      const header='varying vec3 rpP;\nuniform vec4 rpLamp;\n';
+      sh.vertexShader=header+sh.vertexShader.replace('#include <project_vertex>',vertex+
+        '\nrpP=(modelMatrix*vec4(transformed,1.)).xyz;\n#include <project_vertex>');
+      sh.fragmentShader=header+(uniforms?'uniform sampler2D rpCrust;\n':'')+
+        sh.fragmentShader.replace(normal,normal+'\n'+normals+'\n')
+        .replace('#include <tonemapping_fragment>',shade+write);
+    };
+  }
+  // The bank has already been draped over the stair edges. Only the buried
+  // masonry darkens (or catches light from below). Dry floor stays untouched.
+  const shore=levelGroup.getObjectByName('Кромка и откос');
+  if(shore)finish(shore.material,'shore','',null,'',water?`
+    float rpEdge = 1.-smoothstep(-.40,.04,rpP.y);
+    gl_FragColor.rgb *= mix(vec3(1.),vec3(.44,.67,.68),rpEdge);
+`:fire?`
+    float rpEmber = 1.-smoothstep(-2.04,.21,rpP.y);
+    float rpFlare = sin(dot(rpP.xz,vec2(1.13,.91))-.62*rpLamp.w);
+    gl_FragColor.rgb*=1.-rpEmber*.46;
+    gl_FragColor.rgb+=vec3(.133,.019,.002)*rpEmber*(.84+.16*rpFlare);
+`:`
+    float rpFall=exp(-1.32*max(0.,-.11-rpP.y));
+    gl_FragColor.rgb*=mix(vec3(.014,.019,.031),vec3(1.),rpFall);
+`);
+  mat.emissive.setHex(0);
+  if(water){
+    mat.roughness=stream?.48:.411;
+    mat.metalness=.14;
+    if(stream)mat.color.setRGB(.037,.101,.078);
+    else mat.color.setRGB(.031,.085,.107);
+    // Flow co-ordinates turn from the upper collector into the elbow, then
+    // straighten at the lower channel. The still pools use expanding rings.
+    const path=stream?`
+      vec2 rpQ=rpP.xz-vec2(31.,18.5);
+      // Rotate inside the short vertical throat only, never on a long bank.
+      float rpElbow=smoothstep(-4.,-2.37,rpQ.y)*(1.-smoothstep(2.37,4.,rpQ.y));
+      float rpDown=step(0.,rpQ.y);
+      vec2 rpU=mix(vec2(rpQ.x+11.*rpDown,rpQ.y+5.5-11.*rpDown),vec2(rpQ.y+5.5,-rpQ.x),rpElbow);
+      float rpT=rpLamp.w;
+      float rpRing=0.;
+`:`
+      vec2 rpU=rpP.xz;
+      float rpElbow=0.,rpT=rpLamp.w*.47;
+      vec2 rpBlock=floor((rpU+.5)/3.);
+      vec2 rpOff=rpU-3.*rpBlock-1.;
+      float rpSeed=fract(52.982*fract(dot(rpBlock,vec2(.06711,.005837))));
+      float rpAge=fract(rpLamp.w*(.115+.043*rpSeed)+rpSeed)*5.;
+      float rpRad=length(rpOff)-rpAge*.91;
+      float rpRing=(1.-smoothstep(.021,.097,abs(rpRad))+
+         .57*(1.-smoothstep(.016,.076,abs(rpRad+.231))))*
+         smoothstep(.01,.13,rpAge)*(1.-smoothstep(.27,1.26,rpAge));
+`;
+    const normals=path+`
+      float rpS=sin(5.4*rpU.x+1.184*sin(3.6*rpU.y-.51*rpT)-1.74*rpT);
+      float rpR=sin(8.13*rpU.y+1.42*sin(4.6*rpU.x-1.42*rpT)+.71*rpT);
+      float rpThird=cos(11.13*rpU.x-5.31*rpU.y-2.95*rpT);
+      float rpRipple=.46*rpS+.34*rpR+.2*rpThird;
+      vec2 rpN=vec2(rpS+.37*rpThird,rpR+.51*rpThird);
+      rpN=mix(rpN,vec2(-rpN.y,rpN.x),rpElbow);
+      normal=normalize(normal+mat3(viewMatrix)*vec3(rpN.x,.0,rpN.y)*.105);
+`;
+    finish(mat,'water','',null,normals,`
+      float rpWick=step(.001,rpLamp.x);
+      float rpFresnel=1.-clamp(dot(normal,normalize(vViewPosition)),0.,1.);
+      float rpFoam=smoothstep(.57,.917,rpRipple);
+      `+(stream?`
+      rpFoam*=.75+1.45*smoothstep(.87,1.48,abs(rpU.y));
+      rpFoam+=smoothstep(1.17,1.49,abs(rpU.y))*.079*(rpThird+1.);
+      vec3 rpLake=vec3(.019,.065,.051);
+      vec3 rpSilver=vec3(.098,.166,.123);
+`:`
+      vec3 rpLake=vec3(.014,.044,.061);
+      vec3 rpSilver=vec3(.074,.131,.184);
+`)+`
+      vec3 rpLight=gl_FragColor.rgb*(.82+.31*rpRipple);
+      rpLight+=rpLake*(.28+rpFresnel*.69+.22*rpRipple);
+      rpLight+=rpSilver*(.42*rpFoam+.82*rpRing);
+      gl_FragColor.rgb=mix(rpLight*.037,rpLight,rpWick);
+`);
+  }else if(fire){
+    // A cooled plate is dark in the middle and leaks heat around the seams.
+    // The finer current beneath moves faster than the overlying crust.
+    const tex=roadCinders();
+    v.owned.push(tex);
+    mat.color.setRGB(.055,.014,.009);
+    mat.roughness=.91;
+    finish(mat,'magma','',tex,'',`
+      float rpT=rpLamp.w;
+      vec2 rpBase=(rpP.xz+rpT*vec2(-.049,.022))/6.45;
+      vec2 rpWarp=vec2(sin(rpP.z*1.35+.24*rpT),cos(rpP.x*1.8-.31*rpT));
+      vec3 rpTile=texture2D(rpCrust,rpBase+.018*rpWarp).rgb;
+      vec3 rpStream=texture2D(rpCrust,rpBase.yx*1.75+vec2(.013,-.012)*rpT).rgb;
+      float rpHot=1.-smoothstep(.025,.123,rpTile.r);
+      float rpLid=1.-smoothstep(.075,.384,rpTile.r);
+      float rpGas=smoothstep(.51,.89,rpStream.g+.18*rpStream.b);
+      float rpHair=(1.-smoothstep(.026,.12,rpStream.r))*smoothstep(.55,.95,rpTile.g);
+      float rpAsh=.36+.41*rpTile.g+.23*rpTile.b;
+      vec3 rpRock=gl_FragColor.rgb*rpAsh+vec3(.024,.0028,.0022)*rpAsh;
+      rpRock+=vec3(.119,.008,.001)*rpLid*(.41+rpGas);
+      rpRock+=vec3(.528,.082,.009)*rpHot*(.59+.69*rpGas);
+      rpRock+=vec3(.171,.025,.002)*rpHair;
+      gl_FragColor.rgb=rpRock*(.75+.25*step(.001,rpLamp.x));
+`);
+  }else if(shaft){
+    // A handful of angular inclusions suspended well below the lip. Both
+    // glint and descent disappear smoothly before the repeating motion wraps.
+    for(const n of Object.keys(a.voids)){
+      if(a.voids[n]!==kind||hash3(+n,43,9)>.36)continue;
+      const x=n%W,z=n/W|0,s=.041+.025*hash3(x,z,919);
+      const F=batch.frame(x+.37*(hash3(x,z,89)-.5),z+.34*(hash3(x,z,57)-.5));
+      F.rod([0,-1.099,0],[0,-1,0],.003,s,0xffffff,1,4,false);
+      F.rod([0,-1,0],[0,-.912,0],s,.002,0xffffff,1,4,false);
+    }
+    mat.color.setRGB(.006,.004,.012);
+    finish(mat,'cleft',`
+      if(transformed.y>-4.){
+        vec2 rpCell=floor(position.xz+.5);
+        float rpGrain=fract(52.982*fract(dot(rpCell,vec2(.06711,.005837))));
+        float rpAge=fract(rpLamp.w*(.067+.04*rpGrain)+rpGrain);
+        transformed.y+=.728-3.668*rpAge;
+        transformed.xz+=.15*vec2(sin(14.*rpGrain+rpAge*6.),cos(7.*rpGrain+rpAge*4.));
+      }
+`,null,'',`
+      float rpDip=smoothstep(-3.85,-1.1,rpP.y)*(1.-smoothstep(-.97,-.39,rpP.y));
+      float rpCatch=.65+.35*abs(normal.x);
+      gl_FragColor.rgb=vec3(.0013,.0009,.0028)+vec3(.059,.071,.139)*
+        rpCatch*rpDip*step(.001,rpLamp.x);
+`);
+  }
+  vaultPlace(batch,'Глубина '+kind,mat);
+}
+// Wrap-around cells are generated once when entering the lava floor. The
+// three channels encode distance from a fracture, plate tint and coarse pits.
+function roadCinders(){
+  const n=128,N=8,data=new Uint8Array(4*n*n),cells=[];
+  for(let z=0;z<N;z++)for(let x=0;x<N;x++){
+    cells.push([.129+.742*hash3(x,z,541),.138+.724*hash3(x,z,299),hash3(x,z,815)]);
+  }
+  for(let y=0;y<n;y++)for(let x=0;x<n;x++){
+    const u=x*N/n,v=y*N/n,i=x+y*n;
+    let f=9,g=9,q=0;
+    for(let b=Math.floor(v)-1;b<=Math.floor(v)+1;b++)for(let j=Math.floor(u)-1;j<=Math.floor(u)+1;j++){
+      const c=cells[(b+N)%N*N+(j+N)%N],a=u-j-c[0],t=v-b-c[1],d=a*a+t*t;
+      if(d<f){g=f;f=d;q=c[2]}else if(d<g)g=d;
+    }
+    const grain=hash3(x,y,7),crack=Math.sqrt(g)-Math.sqrt(f)+.042*(grain-.5);
+    data[4*i]=Math.max(0,Math.min(255,255*crack));
+    data[4*i+1]=255*q;
+    data[4*i+2]=255*grain;
+    data[4*i+3]=255;
+  }
+  const tex=new THREE.DataTexture(data,n,n,THREE.RGBAFormat,THREE.UnsignedByteType);
+  tex.wrapS=tex.wrapT=THREE.RepeatWrapping;
+  tex.magFilter=THREE.LinearFilter;
+  tex.minFilter=THREE.LinearMipmapLinearFilter;
+  tex.generateMipmaps=true;
+  tex.needsUpdate=true;
+  return tex;
+}
+
+/* ------ east ------ */
+/* Each family varies its own geometry around the measured floor. The cuts
+   between those landmarks use only the separate passage random stream. */
+function roadEast({p,a,d,rnd,W,H,map}){
+  const n=(lo,hi)=>lo+Math.floor(rnd()*(hi-lo+1)),coin=(r=.5)=>rnd()<r;
+  const old=map.slice(),voids={...a.voids};
+  const copy=(x0,z0,x1,z1)=>{
+    for(let z=z0;z<=z1;z++)for(let x=x0;x<=x1;x++){
+      const i=z*W+x;
+      map[i]=old[i];
+      if(voids[i])a.voids[i]=voids[i];else delete a.voids[i];
+    }
+  };
+  const path=(points,width=2)=>p.path(points,width);
+  const lobes=(x,z,u,v)=>{
+    p.oval(x,z,u,v);
+    // One sheared shoulder makes an imperfect oval without cellular noise.
+    const sign=coin()?-1:1;
+    p.oval(x+sign*Math.floor(.58*u),z+n(-1,1),Math.max(1,u-2),Math.max(1,v-1));
+  };
+  let tag='fixed';
+  if(d===4){
+    // The passages remember the mine timber but not the old course of the
+    // stream. Two inclines join the high and low workings on the west bank.
+    map.fill(0);
+    const high=coin(),low=coin(.59),crest=coin(),bypass=coin(.63);
+    lobes(5,25,3,3);p.rect(7,24,7,2);
+    lobes(15,24,n(3,5),n(3,4));
+    lobes(8,11,n(4,5),n(3,5));p.rect(10,9,10,2);
+    lobes(20,10,n(3,4),n(3,4));
+    path([[12,24],[n(6,12),n(18,21)],[n(4,8),n(13,17)],[8,11]]);
+    path([[15,24],[n(14,17),18],[n(16,21),14],[19,10]],high?3:2);
+    const shaft=n(12,15),tip=n(4,6);
+    p.rect(shaft,tip,2,10-tip).rect(shaft,tip,n(3,6),2);
+    const R=n(25,29);
+    lobes(R,6,n(3,4),n(2,3));
+    path([[20,9],[n(21,24),n(5,8)],[R,6],[n(30,34),n(6,9)],[32,13]],high?3:2);
+    if(!high||coin(.35))path([[21,11],[n(22,25),n(12,15)],[28,14]],n(2,3));
+    if(low)path([[15,25],[n(18,20),n(20,23)],[22,21]],n(2,3));
+    const s=n(27,31);
+    lobes(s,29,n(3,5),n(2,4));
+    path([[16,25],[n(17,21),n(28,31)],[n(22,25),n(28,32)],[s,29],[n(33,38),n(27,31)],[40,26]]);
+    path([[s,29],[n(26,33),n(24,27)],[30,21]],low?2:3);
+    // Keep both mining headers on the eastern bank and the clay pillar.
+    p.rect(36,12,10,2).rect(34,19,8,2).rect(40,20,2,8);
+    lobes(46,25,n(4,5),n(3,5));
+    path([[40,26],[46,25],[n(51,55),n(25,29)],[n(52,56),n(18,22)],[51,15],[53,12]]);
+    path([[41,20],[n(42,45),n(21,23)],[46,25]]);
+    lobes(43,7,n(3,4),n(2,4));p.rect(41,7,2,6);
+    if(crest)path([[44,6],[n(46,49),n(3,7)],[n(50,53),n(5,7)],[53,10]]);
+    if(bypass||!crest)path([[44,13],[n(46,48),n(13,17)],[n(49,51),n(13,17)],[53,11]]);
+    if(coin(.65))path([[46,25],[n(45,50),n(17,21)],[45,13]]);
+    lobes(53,10,4,4);
+    // The basin, its west lookout, the two tight adits and the descent.
+    copy(21,11,36,22);copy(51,9,55,13);copy(7,24,10,25);
+    for(const [x,z] of [[8,11],[45,24]])p.rock(x,z,2,2);
+    tag='clay-'+(high?'rise':'seam')+'-'+(low?'ford':'gulf')+'-'+(crest?'crest':'bend');
+  }else if(d===7){
+    // A fractured star. A wide ray and a thinner vein meet the geode on
+    // different sides. Moving the entry and exit rays changes the crossing.
+    map.fill(0);
+    const west=n(-1,1),east=n(-1,1),angle=coin()?-1:1;
+    lobes(6,18,4,3);lobes(54,18,4,4);
+    // Radiating tips grow around their existing crystal combs.
+    for(const [x,z] of [[12,7],[13,29],[46,6],[47,28]])lobes(x,z,n(4,5),n(3,4));
+    for(const s of [-1,1]){
+      const up=s===-1,w=up?7:29,e=up?6:28;
+      path([[12,w],[n(15,18),w-s*n(1,4)],[n(19,22),18+s*n(4,8)],[25,18+s*4]],west===s?3:2);
+      path([[35,18+s*4],[n(38,42),18+s*n(4,8)],[n(43,45),e-s*n(1,3)],[47,e]],east===s?3:2);
+      if(west===s||west===0&&angle===s||west===-s&&coin(.24)){
+        path([[5,18],[n(4,9),18+s*n(4,7)],[n(6,10),w],[12,w]],west===s?3:2);
+      }
+      if(east===s||east===0&&angle!==s||east===-s&&coin(.24)){
+        path([[47,e],[n(50,54),e],[n(51,55),18+s*n(3,7)],[54,18]],east===s?3:2);
+      }
+      const c=up?30:31,t=up?5:30;
+      lobes(c,t,n(3,5),n(2,3));
+      path([[c,t],[n(27,34),18+s*n(8,10)],[n(28,32),18+s*6]],n(2,3));
+      if(angle===s||coin(.34)){
+        const k=coin()?1:-1;
+        path([[c,t],[30+k*n(7,10),t+n(-1,1)],[k===1?46:13,k===1?e:w]]);
+      }
+    }
+    const cut=(left,turn)=>{
+      const x=left?6:54,r=left?1:-1,z=turn===0?n(15,21):18+turn*n(2,5);
+      const hand=x+r*7;
+      if(turn===0){
+        path([[x,18],[hand,z],[x+r*12,n(15,21)],[x+r*16,18]],3);
+        lobes(hand,z,4,3);
+      }else{
+        // A short blind ray ends before a second passage reaches the bowl.
+        path([[x+r*16,18],[x+r*12,z],[x+r*10,z]],2);
+        lobes(x+r*11,z,2,2);
+      }
+    };
+    cut(true,west);cut(false,east);
+    // A ray may leave the bowl obliquely. Union the dry rim with its ray,
+    // instead of slicing off the mouth by restoring the rectangular bounding box.
+    for(let z=12;z<=24;z++)for(let x=20;x<=40;x++)if(old[z*W+x])map[z*W+x]=1;
+    copy(26,14,34,22);copy(51,15,56,20);
+    p.rect(49,17,4,2).rect(20,17,2,3).rect(39,17,2,3);
+    for(const [x,z] of [[12,6],[46,5],[47,28]]){
+      const w=x===46?1:2,h=x===47?1:2;p.rock(x,z,w,h);
+    }
+    for(const i of Object.keys(a.catPiers))map[i]=0;
+    tag='geode-'+(west+1)+'-'+(east+1);
+  }else if(d===9){
+    // All five iron headframes still face complete spans. The two banks
+    // split into offset peninsulas, so the central bridge need not be fastest.
+    const west=n(-1,1),east=coin()?1:-1;
+    p.rock(1,1,13,H-2).rock(45,1,14,H-2);
+    lobes(5,18,3,3);lobes(54,17,3,4);
+    for(const s of [-1,1]){
+      const up=s<0,z=up?8:27,t=up?13:23;
+      lobes(11,z,n(3,4),n(3,4));
+      path([[5,18],[n(3,6),18+s*n(4,8)],[n(5,8),z+n(-2,2)],[11,z],[14,z]],west===s?3:2);
+      if(west===s||west===0){
+        path([[10,z],[n(9,12),18+s*n(3,6)],[n(10,12),18+s*n(1,2)],[14,18]],2);
+      }
+      const q=up?n(6,9):n(26,29);
+      lobes(48,q,n(3,4),n(3,4));p.rect(45,t-1,3,3);
+      path([[45,t],[n(46,49),t],[48,q],[n(52,55),q+n(-2,2)],[n(53,55),17+s*n(3,6)],[54,17]],east===s?3:2);
+      if(east===s||coin(.19)){
+        path([[46,t],[n(48,50),17+s*n(1,3)],[54,17]],2);
+      }
+    }
+    if(!west)path([[6,18],[n(8,10),n(16,20)],[14,18]],3);
+    // One four-sided furnace core, one shielded corner, three clear approaches.
+    const side=coin()?-1:1,lip=side<0?14:21;
+    for(const x of [n(26,27),n(32,33)])p.rock(x,lip,1,1);
+    copy(14,5,24,30);copy(35,5,44,30);copy(52,15,56,19);
+    tag='forge-'+(west+1)+'-'+(east<0?'north':'south');
+  }else if(d===10){
+    // Procession over the last chasm. An offset screen selects a side of
+    // the seal. The flanking paths become galleries or projecting balconies.
+    const west=coin()?1:-1,balcony=coin()?1:-1,deep=coin();
+    p.rock(1,1,42,10).rock(1,26,42,9);
+    copy(17,9,27,10);copy(17,26,27,27);
+    for(const r of a.rooms)if(!r.pillars)p.rect(r.x,r.y,r.w,r.h);
+    for(const s of [-1,1]){
+      const up=s<0,z=up?7:29,y=up?12:24,x=n(11,14),end=n(30,32);
+      p.rect(x,z-1,end-x+2,3);
+      p.rect(x,Math.min(y,z),2,Math.abs(y-z)+1);
+      p.rect(end,Math.min(y,z),2,Math.abs(y-z)+1);
+      if(up)p.rect(10,7,x-9,1).rect(21,5,1,1).rect(end,7,36-end,1);
+      else p.rect(10,29,x-9,1).rect(29,31,1,1).rect(end,29,36-end,1);
+      if(s===balcony){
+        const X=n(19,22),Z=up?9:25;
+        p.rect(X-1,Z,6,3).rock(X+1,Z+1,2,1);
+        p.rock(X,z-1,3,3);
+        // Roll the walk under the outer end of the aisle.
+        p.rect(X,up?z+1:z-1,3,1);
+        if(up)p.rect(21,5,1,3);else p.rect(29,30,1,2);
+      }else{
+        for(const [X,o] of [[n(16,19),-1],[n(23,26),1]]){
+          p.rock(X,z+o,2,1);p.rock(X,z,1,1);
+        }
+      }
+      if(s===west||coin(.3)){
+        const k=n(4,7),j=up?11:25;
+        p.rect(k,Math.min(j,18),2,Math.abs(18-j)+1);
+        p.rect(k,j,x-k+2,1);
+      }
+      const u=n(34,38),t=up?10:25;
+      p.rect(end,t,u-end+1,1).rect(u,up?10:24,2,up?3:2);
+    }
+    // The seal can open to either shoulder, or to both. Independent returns
+    // of the two buttresses change which turn offers cover on the approach.
+    const rib=(x,sign,from,to,w=1)=>{
+      if(to>=from)p.rock(x,sign<0?18-to:18+from,w,to-from+1);
+    };
+    rib(13,-west,2,deep?6:4,2);
+    rib(13,west,2,n(1,4),2);
+    rib(n(11,12),west,1,n(1,5));
+    rib(n(15,16),west,2,n(1,5));
+    copy(13,17,14,19);copy(17,13,27,23);copy(28,13,40,23);
+
+    // Last threshold. Keep the six dressed pillars and the entire last
+    // sightline to the arena. Only the middle bay can take a second screen.
+    // The original gate (44,18), arena columns and boss are never moved.
+    const court=n(0,4),side=coin()?-1:1;
+    const shaft=(x,z)=>{
+      p.rock(x,z);a.catPiers[x+z*W]=true;
+      p.mark('ward',x,z,z<18?Math.PI:0);
+    };
+    if(court===0){
+      // A clear central view framed by a narrower pair of arcades.
+      for(const s of [-1,1])for(const x of [32,36])shaft(x,18+s*2);
+    }else if(court===1){
+      // The first step past the causeway appears to lead straight to the
+      // gate. A pair of staggered columns separates the two files.
+      const k=n(32,34);
+      shaft(k,18);shaft(k,18-side);
+      shaft(k+1,18+side*2);
+      if(coin())shaft(36,18+side);
+    }else{
+      const k=n(32,34),w=k<34&&coin()?2:1,far=n(2,3);
+      // A half-width transverse wall grows from one of the side aisles.
+      // Neither the forward nor backward camera is in its footprint.
+      for(let x=k;x<k+w;x++){
+        rib(x,-side,1,far);
+        rib(x,side,0,court===2?0:n(1,2));
+      }
+      if(court===3){
+        const x=n(36,37);
+        rib(x,side,1,n(2,3));
+        if(coin())shaft(x,18-side*2);
+      }else if(court===4){
+        shaft(n(29,30),18+side*n(1,2));
+        rib(n(36,37),-side,1,n(2,3));
+      }
+    }
+    tag='last-'+(west===balcony?'parallel':'cross')+'-'+(west<0?'north':'south')+'-'+court;
+  }
+  return tag;
+}
+
+/* ------ west ------ */
+/* Variations on five plans. The templates own rooms, heights, sight lines,
+   named architecture, openings for the story and both ends of a journey.
+   Only local circulation between these points belongs to this pass. */
+function roadWest({p,a,d,rnd,W,H,map}){
+  const n=(lo,hi)=>lo+Math.floor(rnd()*(hi-lo+1)),coin=()=>rnd()<.5;
+  const way=(list,w=2)=>p.path(list,w);
+  const bay=(x,z,w,h,cut=1)=>{
+    for(let i=0;i<h;i++){
+      const m=Math.max(0,cut-Math.min(i,h-i-1));
+      p.rect(x+m,z+i,w-2*m,1);
+    }
+  };
+  if(d===1){
+    // Leave the entire eastern platform to the original churchyard. A wall
+    // of graves splits the walk round the urn into near and far processions.
+    const north=coin(),left=n(13,16),right=n(17,21),bend=n(5,8);
+    p.rock(16,13,2,4).rock(24,10,4,2);
+    way([[left,17],[left,14],[right,14],[right,11]]);
+    const x=n(18,22),y=n(29,33);
+    way([[x,10],[x,bend],[y,bend],[y,10]],n(2,3));
+    if(coin())p.rect(24,n(10,11),4,1);
+    // A clipped family plot separates the southern walk and the court.
+    p.rock(17,26,16,6).rock(19,24,2,2).rock(30,24,3,2);
+    const low=n(27,31),entry=n(14,17),west=n(18,21),east=n(28,31);
+    way([[entry,22],[entry,low],[west,low],[east,low],[east,26],[34,26]]);
+    bay(west-2,low-1,5,4);
+    if(coin())way([[24,24],[24,low]]);
+    if(coin())way([[30,22],[30,26]]);
+    // At most one flank is sealed to the court edge. The longer procession
+    // still comes round the wall through one of the two outer plots.
+    const closed=coin();
+    for(const s of [-1,1]){
+      const near=(s<0)===north;
+      if(!near&&closed){p.rock(24,s<0?14:22,1,s<0?5:4);continue}
+      const h=near?n(0,2):n(2,3),t=n(23,26);
+      if(h)p.rock(t,s<0?19-h:22,1,h);
+    }
+    const u=n(33,35),l=n(32,35);
+    p.rock(33,17,4,7).rect(33,17,2,1);
+    way([[32,17],[u,17],[u,19],[35,19]]);
+    way([[31,22],[l,22],[l,20],[35,20]]);
+    return north?'yard-north':'yard-south';
+  }
+  if(d===2){
+    // One loading ramp reaches the long gallery. The other turns into
+    // the press hall. The oak frames and the wine-rack walls stay intact.
+    const upper=coin(),A=n(9,11),B=n(47,48),z0=upper?n(13,15):n(19,20);
+    p.rock(9,16,3,3);
+    way([[7,16],[A,16],[A,z0],[13,z0]]);
+    const e=upper?19:15,f=upper?25:9;
+    way([[7,e],[10,e],[10,f],[14,f]],2);
+    // Wings feed different sides of the press, independent at either end.
+    for(const x of [19,39]){
+      const top=coin(),h=n(1,3);
+      p.rock(x,top?16-h:19,2,h);
+      if(coin())p.rect(x-1,top?21:12,4,2);
+      const rib=x===19?n(22,24):n(35,37);
+      p.rock(rib,top?19:14,1,n(1,2));
+    }
+    const flank=coin(),l=n(1,3),r=n(1,3);
+    p.rock(B,17-l+1,1,l+r-1);
+    const z1=flank?n(12,14):n(19,21),x1=n(51,52);
+    way([[46,z1],[x1,z1],[x1,17]]);
+    // Reroute the short necks of the eight cellars. Leave the far end of
+    // each basement blind so a locked chamber can never seal either wing.
+    for(const [z,list] of [[7,[14,21,33,44]],[28,[14,21,32,44]]]){
+      p.rock(12,z,36,1);
+      for(const x of list){
+        const door=n(x,x+(x===14?2:3));
+        p.rect(z===7&&door===34?35:door,z,1,1);
+      }
+    }
+    return (upper?'cellar-high':'cellar-low')+(flank?'-up':'-down');
+  }
+  if(d===3){
+    // Two changes of bank. A break in one quay always faces a navigable
+    // quay on the opposite bank, with a complete bridge on either side.
+    const upper=coin(),second=coin(),third=coin(),last=coin();
+    function weir(x0,x1,north,south,side,close){
+      const x=n(x0,x1),w=n(1,2),z=side?north:south;
+      p.rock(x,z,w,close?3:2);
+      const b=n(x0,x1);
+      p.rock(b,side?south+2:north,n(1,2),1);
+    }
+    weir(15,17,9,15,upper,true);
+    weir(26,27,9,15,second,coin());
+    weir(26,28,20,26,third,true);
+    weir(41,43,20,26,last,coin());
+    // Offset valve and maintenance galleries, both connected to dry land.
+    const a0=n(10,13),b0=n(17,20),c0=n(37,39),d0=n(46,51);
+    way([[a0,16],[a0,18],[b0,18],[b0,21]]);
+    p.rock(44,15,2,5);
+    way([[44,13],[44,16],[d0,16],[d0,20]]);
+    if(coin())way([[c0,20],[c0,18],[d0,18]]);
+    if(coin())way([[13,23],[13,30],[17,30],[17,26]]);
+    // Each one-entrance chamber keeps its old footprint on the bank.
+    for(const [x,z,w] of [[9,7,6],[19,7,7],[29,7,6],[20,29,7],[36,29,7]]){
+      const h=z===7?2:1;
+      p.rock(x,z,w,h).rect(n(x+1,x+w-(x===36?3:2)),z,1,h);
+    }
+    return 'race-'+[upper,second,third,last].map(q=>q?'n':'s').join('');
+  }
+  if(d===6){
+    // The dry footprints of the full arcade and the stair to its north stay
+    // fixed. Flood the old causeways, then chart a connected chain of islands.
+    const wet=(x,z,w,h)=>p.void(x,z,w,h,'water');
+    wet(12,9,12,19);wet(37,9,11,19);
+    wet(12,7,18,2);wet(32,7,16,2);wet(12,28,36,2);
+    bay(14,10,8,8,n(1,2));bay(16,21,7,6,n(1,2));
+    bay(38,10,7,6,1);bay(38,19,9,7,n(1,2));
+    const north=coin(),south=coin(),w=n(2,3);
+    const high=n(12,15),low=n(21,24);
+    way([[10,high],[15,high]],north?w:2);
+    way([[10,low],[17,low]],north?2:w);
+    way([[20,15],[24,15]]);
+    way([[21,low],[23,low],[23,22],[26,22]]);
+    const L=n(17,20),R=n(39,42);
+    way([[L,16],[L,21]]);
+    way([[R,14],[R,20]]);
+    const c=n(13,15),r=n(20,23);
+    way([[35,c],[39,c]],south?2:w);
+    way([[35,r],[40,r]],south?w:2);
+    const top=n(10,13),base=n(20,23);
+    way([[42,top],[49,top]],south?2:w);
+    way([[44,base],[49,base]],south?w:2);
+    // A breach along one edge and a passage on the other. The dry stair
+    // landings and doors are always on the connected side of a breach.
+    const gap=n(22,27),notch=n(32,41);
+    p.rect(12,7,gap-12,2).rect(gap+2,7,46-gap,2);
+    p.rect(12,28,notch-12,2).rect(notch+3,28,45-notch,2);
+    way([[n(16,19),7],[17,11]]);
+    way([[n(39,42),7],[40,11]]);
+    way([[n(17,20),24],[18,28]]);
+    way([[43,23],[44,28]]);
+    // One arm can wash out on each side. The two offset openings then
+    // pull the walk diagonally through the arcade. Retain the camera landing.
+    if(coin())wet(north?23:22,north?20:13,1,north?5:4);
+    if(coin())wet(37,south?12:19,1,6);
+    for(const m of a.marks)if(m.type==='drownedPillar')p.rock(m.x,m.z);
+    return 'isles-'+(north?'n':'s')+(south?'s':'n');
+  }
+  if(d===8){
+    // Each octagonal ambulatory has a different rhythm. Both processional
+    // gates to the innermost court retain their full width and landing.
+    const north=coin(),entry=north?n(12,15):n(20,23),portal=n(22,35);
+    const rim=n(10,12),mid=n(14,16);
+    const quick=coin();
+    if(quick)way([[10,entry],[rim,entry],[rim,entry+(north?1:-1)],[mid,entry+(north?1:-1)],[16,entry]]);
+    p.rock(15,n(17,18),3,1);
+    const front=n(22,29),rear=n(30,36),width=n(2,3);
+    for(const s of [-1,1]){
+      const edge=s<0?4:31,band=s<0?9:25,k=s<0?front:rear;
+      const by=s<0?n(2,3):n(32,33),turn=n(3,6);
+      way([[k,edge],[k,by],[k+turn,by],[k+turn,edge]]);
+      p.rock(k+2,edge,turn-2,2);
+      const cut=s<0?n(22,32):n(20,23);
+      p.rock(cut,band+(coin()?0:1),n(1,2),2);
+    }
+    way([[portal,north?31:4],[portal,north?26:9]],width);
+    if(coin())way([[44,21],[49,21]]);
+    return (quick?'ring-short':'ring-long')+(north?'-north':'-south');
+  }
+}
+
+/* ------ crypt ------ */
+// Two processions. Keep every programmed room, niche, arch, camera and stair.
+// The broad (public) walk and the narrow (service) walk take opposing flanks.
+// Either can reach the transept. The two end screens decide which turn saves
+// distance. The grade and all encounter rolls remain owned by the game.
+function roadCrypt({p,a,map,rnd,W,H,d}){
+  if(d!==5)return;
+  const toss=()=>rnd()<.5, int=(lo,hi)=>lo+Math.floor(rnd()*(hi-lo+1));
+  const stone=map.slice();
+  const old=(x,z)=>stone[z*W+x];
+  const box=(x0,z0,x1,z1)=>p.rect(Math.min(x0,x1),Math.min(z0,z1),Math.abs(x0-x1)+1,Math.abs(z0-z1)+1);
+  const pier=(x0,z0,x1,z1)=>p.rock(x0,z0,x1-x0+1,z1-z0+1);
+  map.fill(0);
+  // Preserve the actual room footprints, including the side vaults that
+  // receive the treasure, a grave, a deal altar, a prisoner or a library.
+  for(const r of a.rooms)if(!r.pillars)p.rect(r.x,r.y,r.w,r.h);
+  for(let z=10;z<=24;z++)for(let x=21;x<=40;x++)map[z*W+x]=old(x,z);
+  box(3,15,8,19);box(8,16,20,18);box(11,13,17,21);
+  box(41,14,42,14);box(41,20,42,20);box(42,13,46,21);
+  box(46,16,49,18);box(49,13,54,21);box(55,17,55,17);
+  for(const z of [14,20])p.rock(50,z);
+
+  const high=toss()?-1:1,west=toss()?high:-high,east=toss()?high:-high;
+  // A pierced screen in the narthex and another beyond the apse. They have
+  // different proportions. The broad opening can flip independently. A second
+  // narrow passage is occasionally retained at the opposite end of the screen.
+  const cut=rnd(),baffles=[];
+  function screen(x,width,side,blind){
+    if(blind){baffles.push([x,13,x+width-1,21]);return;}
+    const lower=int(2,3),upper=int(2,3),free=rnd()<.42;
+    const A=side<0||free?13+upper:13,B=side>0||free?21-lower:21;
+    pier(x,A,x+width-1,B);
+    if(width>1&&B-A>=4){
+      if(A>13)p.rect(x,A,1,1);
+      if(B<21)p.rect(x+width-1,B,1,1);
+    }
+  }
+  screen(int(12,15),int(1,2),west,cut<.59);
+  screen(int(43,44),int(1,2),east,cut>.29&&cut<.88);
+
+  for(const side of [-1,1]){
+    const up=side<0,broad=side===high,lip=up?13:21;
+    const step=up?8:26,outer=step+side;
+    const A=int(12,15),B=int(42,44),span=broad?2:1;
+    // The uninterrupted passage runs past the doors of all the original
+    // side chapels. Between those doors a narrower walk turns around one bay.
+    const left=up?int(20,22):int(25,26),right=up?int(31,33):int(28,29);
+    const detour=!broad&&rnd()<.8;
+    box(A,lip,A+span-1,step);box(B,step,B+span-1,lip);
+    box(A,step,45,broad?outer:step);
+    box(29,step,31,up?9:25);
+    if(broad){
+      // A paired ambulatory with changing shoulder widths and deep side apses.
+      box(12,step,14,step+side*int(3,4));
+      box(43,step,45,step+side*int(2,3));
+      for(const x of [int(12,13),int(44,45)])p.rock(x,step+side*2);
+      if(up){
+        box(31,step,33,int(2,4));p.rock(32,5);
+        box(27,7,30,7);
+      }else{
+        box(25,step,29,int(30,31));pier(27,28,27,29);
+        box(39,step,43,int(29,30));pier(41,28,42,29);
+      }
+    }else{
+      // An interrupted single-file gallery; the tight bend passes BETWEEN
+      // crypts, never through an interior that might be locked on this seed.
+      if(up){
+        box(left,7,26,7);box(32,7,right,7);
+        box(23,8,23,4);box(31,8,33,3);
+        if(detour){
+          pier(32,7,32,8);box(31,3,33,int(4,5));
+        }
+      }else{
+        box(30,27,33,27);
+        if(detour){
+          pier(left+1,26,right-1,27);
+          const z=int(30,33);
+          box(left,26,left,z);box(left,z,right,z);box(right,26,right,z);
+        }
+      }
+    }
+
+    // One doorway per listed chamber. No route depends on opening a vault.
+    if(up){
+      box(10,8,12,8);box(12,8,15,8);
+      const x0=int(17,20),x1=int(26,28),x2=int(36,40);
+      box(x0,6,x0,8);box(x1,5,x1,8);box(x2,6,x2,8);
+      box(44,8,47,8);
+    }else{
+      box(11,26,15,26);
+      const x0=int(18,22),x1=int(32,35);
+      box(x0,26,x0,28);box(x1,26,x1,29);
+      box(45,26,46,26);
+    }
+
+    // Dog-leg the long sight lines around the buttresses on the crypt side.
+    // The widened parts exchange sides in a broad walk. The small walk turns
+    // twice inside the same footprint and returns to the transept gallery.
+    for(const [lo,hi] of [[16,23],[34,41]]){
+      const inset=int(lo,lo+2),outset=int(hi-2,hi);
+      box(inset,outer,outset,outer);
+      if(!broad||outset-inset<4||toss())pier(inset+1,step,outset-1,step);
+      else {
+        const mid=(inset+outset)>>1;
+        if(!p.open(inset,outer+side))p.rock(inset,outer);
+        p.rock(mid,step);
+        if(!p.open(outset,outer+side))p.rock(outset,outer);
+      }
+    }
+
+    // Short, oblique feeder routes change where one decides whether to take
+    // the nave, the long walk or the crossing. Three turnouts are possible
+    // at either end. Their two forms share no collision with the portals.
+    const entry=side===west||rnd()<.19,exit=side===east||rnd()<.19;
+    if(entry){
+      const throat=int(4,7),y=up?int(11,12):22;
+      box(throat,y,throat+span-1,up?15:19);
+      box(throat,y,A,y);box(A,y,A,step);
+      if(broad)box(A,y,A+1,step);
+    }else if(!broad){
+      const x=int(17,18);box(x,step,x,up?13:21);
+      box(16,lip,x,lip);
+    }
+    if(exit){
+      const throat=int(51,53),y=up?11:int(22,23);
+      box(throat,y,throat+span-1,up?13:21);
+      box(B,y,throat,y);box(B,y,B,step);
+      if(broad)box(B,y,B+1,step);
+    }else if(!broad){
+      const x=int(42,44);box(x,step,x,lip);box(x,lip,45,lip);
+    }
+  }
+  // The crypt camera is at (28,8). A show landing and blind pockets retain
+  // their original walls on the boundaries of the nave.
+  p.rect(28,8,4,1);
+  for(const b of baffles)pier(...b);
+  // Progressively clipped end chambers signal a return to the main axis.
+  // Leave the entire landing in front of the descent free for its guardian.
+  for(const side of [-1,1]){
+    const z=17+4*side;
+    p.rock(3,17+2*side);p.rock(8,17+2*side);
+    p.rock(49,z);p.rock(49,z-side);p.rock(50,z);
+    p.rock(54,z);p.rock(54,z-side);
+    if(!p.open(53,z+side)&&toss())p.rock(53,z);
+  }
+
+  // The door of a corner vault may open to another side. The knee is outside
+  // the room, so the locked treasury is never used as a connector.
+  if(toss()){
+    const x=int(5,8);
+    p.rock(10,8);box(11,8,11,11);box(x,11,11,11);p.rect(x,10,1,1);
+  }
+  if(toss()){
+    const x=int(48,50);
+    p.rock(46,26);box(45,23,45,26);box(45,23,x,23);p.rect(x,24,1,1);
+  }
+  // An occasional open, chamfered well in the western vestibule. Its deck
+  // faces one of the screens. Preserve a clear landing before the arch (x=19).
+  const court=rnd()<.31;
+  if(court){
+    const x=int(13,14),z=int(16,18);
+    box(11,13,17,21);
+    for(let dz=-2;dz<=2;dz++){
+      const cut=Math.abs(dz)===2?1:0;
+      p.void(x-2+cut,z+dz,5-2*cut,1,'pit');
+    }
+    const offset=toss()?1:-1;
+    p.rect(x-2,z+offset,5,1);
+    a.shots.push([17.27,17,Math.PI/2,-.37]);
+    p.lift(10,14,2,7,.38,3);
+  }
+  return court?'well':high===1?'south':'north';
+}
+// No chamber is a connector, and the player has a full alternative to the
+// nave. Test before placing props. The bound is on the raw four-way grid.
+function roadCryptFits(a){
+  const origin=a.start[1]*W+a.start[0],end=a.end[1]*W+a.end[0];
+  for(const r of a.rooms)if(!r.pillars){
+    let openings=0;
+    for(let x=r.x;x<r.x+r.w;x++)openings+=map[(r.y-1)*W+x]+map[(r.y+r.h)*W+x];
+    for(let z=r.y;z<r.y+r.h;z++)openings+=map[z*W+r.x-1]+map[z*W+r.x+r.w];
+    if(openings!==1)return false;
+  }
+  for(const outer of [false,true]){
+    const q=[origin],dist=new Int16Array(map.length);
+    dist[origin]=1;
+    for(let i=0;i<q.length;i++){
+      const u=q[i];if(u===end)break;
+      for(const n of [u-1,u+1,u-W,u+W])if(map[n]&&!dist[n]){
+        if(outer&&n%W>=21&&n%W<=40&&(n/W|0)>=10&&(n/W|0)<=24)continue;
+        dist[n]=dist[u]+1;q.push(n);
+      }
+    }
+    if(!dist[end]||(!outer&&dist[end]>83))return false;
+  }
+  return true;
+}
+
+/* ------ journey ------ */
+// Variation has its own stream. Do not retry an encounter roll if a structural
+// candidate fails. Never regenerate a visited floor on the way back.
+function roadIntact(a){
+  const idx=pt=>Math.round(pt[0])+W*Math.round(pt[1]);
+  const start=idx(a.start),goal=idx(a.end||[43,18]);
+  if(!map[start]||!map[goal]||a.shots.some(cam=>!map[idx(cam)]))return false;
+  // Keep the eye a full player radius inside the tile at a freshly cut edge.
+  for(const pt of a.shots){
+    const x=Math.round(pt[0]),z=Math.round(pt[1]),s=z*W+x;
+    if(!map[s-1])pt[0]=Math.max(x-.24,pt[0]);
+    if(!map[s+1])pt[0]=Math.min(x+.24,pt[0]);
+    if(!map[s-W])pt[1]=Math.max(z-.24,pt[1]);
+    if(!map[s+W])pt[1]=Math.min(z+.24,pt[1]);
+    const q=s+Math.sign(pt[0]-x)+W*Math.sign(pt[1]-z);
+    if(!map[q]&&Math.hypot(.5-Math.abs(pt[0]-x),.5-Math.abs(pt[1]-z))<.25)pt[0]=x+.24*Math.sign(pt[0]-x);
+  }
+  for(const n of Object.keys(a.voids))if(map[n])return false;
+  for(const r of a.rooms)if(!r.pillars){
+    for(let x=r.x;x<r.x+r.w;x++)for(let z=r.y;z<r.y+r.h;z++)if(!map[z*W+x])return false;
+  }
+  let area=0;
+  for(let n=0;n<map.length;n++)if(map[n]){
+    if(n<W||n>=W*(H-1)||n%W===0||n%W===W-1)return false;
+    area++;
+  }
+  const q=[start],seen=new Uint8Array(map.length);seen[start]=1;
+  for(let i=0;i<q.length;i++){
+    const u=q[i];if(u===goal&&a.d!==10)continue;
+    for(const n of [u-1,u+1,u-W,u+W])if(map[n]&&!seen[n]){seen[n]=1;q.push(n)}
+  }
+  return area===q.length&&seen[goal]===1;
+}
+function roadVary(d){
+  const seed=S.seed+'/passages/'+(S.cycle||0)+'/'+d;
+  for(let tries=1;tries<=6;tries++){
+    const p=roadFixed(d),a=p.a;
+    const rnd=mulberry32(hashStr(seed+'/'+tries));
+    const data={p,a,d,rnd,W,H,map,seed:S.seed};
+    let kind;
+    if(d===5)kind=roadCrypt(data);
+    else if([1,2,3,6,8].includes(d))kind=roadWest(data);
+    else kind=roadEast(data);
+    if(roadIntact(a)&&(d!==5||roadCryptFits(a))){
+      a.change={kind:kind||'passage',tries,fallback:false};
+      return a;
+    }
+  }
+  // An authored, independently tested plan is always available, even if a
+  // future author adds a conflicting protected tile. No unbounded retries.
+  const a=roadFixed(d).a;
+  a.change={kind:'fixed',tries:6,fallback:true};
+  return a;
 }
 
 /* ================= Boot ================= */
