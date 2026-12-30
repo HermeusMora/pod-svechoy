@@ -1497,7 +1497,7 @@ const W = 60, H = 36, MAXD = 10;
 const DIRS = [[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]];
 const DIR8 = [[0,-1],[1,-1],[1,0],[1,1],[0,1],[-1,1],[-1,0],[-1,-1]];
 const WH = 2.4, EYE = 1.1, PR = 0.25;
-const store = { get(k,d){ try{ let v=localStorage.getItem("memory01:"+k); if(v===null){v=localStorage.getItem("vault01:"+k)??localStorage.getItem("return01:"+k); if(v!==null)try{localStorage.setItem("memory01:"+k,v)}catch(e){}} return v===null||v==="~"?d:v; }catch(e){ return d; } }, set(k,v){ try{ localStorage.setItem("memory01:"+k,v); }catch(e){} }, del(k){ try{ localStorage.setItem("memory01:"+k,"~"); }catch(e){} } };
+const store = { get(k,d){ try{ let v=localStorage.getItem("ash01:"+k); if(v===null){v=localStorage.getItem("memory01:"+k)??localStorage.getItem("vault01:"+k)??localStorage.getItem("return01:"+k); if(v!==null)try{localStorage.setItem("ash01:"+k,v)}catch(e){}} return v===null||v==="~"?d:v; }catch(e){ return d; } }, set(k,v){ try{ localStorage.setItem("ash01:"+k,v); }catch(e){} }, del(k){ try{ localStorage.setItem("ash01:"+k,"~"); }catch(e){} } };
 const isTouch = window.matchMedia('(pointer:coarse)').matches;
 
 /* ================= RNG ================= */
@@ -1730,7 +1730,7 @@ const HEROES = [
    abil:{name:'Тень', cd:14, dur:5, desc:'На 5 секунд вы растворяетесь во тьме: враги теряют вас из виду, вы двигаетесь быстрее, а первый удар из тени бьёт втрое сильнее.'}},
   {id:'guard', name:'Страж', hp:42, sta:90, speed:.9, atk:4, def:3, weapon:{name:'Булава',b:3}, armor:{name:'Стёганка',b:1}, inv:{potion:1,bandage:1}, cost:240, req:{depth:5, text:'дойти до 5-й глубины'}, fx:{},
    desc:'Медленный и живучий. Свеча стоит на железном шипе на краю щита: поднял щит — поднялся и свет.',
-   abil:{name:'Щит', hold:true, desc:'Держите Q или правую кнопку мыши. Поднятый щит постепенно тратит выносливость, блок гасит 80% удара. Щит, поднятый в последний миг, парирует удар и оглушает врага.'}},
+   abil:{name:'Щит', hold:true, desc:'Держите Q или правую кнопку мыши. Щит тратит выносливость и гасит 80% урона. Вскиньте его перед самым ударом, чтобы оглушить врага вблизи или отбить выстрел туда, куда смотрите.'}},
   {id:'priest', name:'Жрец пепла', hp:28, sta:95, speed:.96, atk:4, def:1, weapon:{name:'Булава',b:2}, armor:{name:'Ряса',b:1}, inv:{potion:1}, cost:180, fx:{candle:.25, light:1},
    desc:'Служитель погасших свечей. Его свеча горит на 25% дольше, а свет достаёт на клетку дальше.',
    abil:{name:'Пепельная вспышка', cd:14, desc:'Волна раскалённого пепла вокруг вас: ранит и замедляет врагов, лечит вас и сбивает огонь.'}},
@@ -2663,6 +2663,7 @@ function nextLevel(){
   saveBest();
   nightBind(); if(S.depth===2)nightDanielPlace();
   tuning.plan();
+  windlass.plan();
   nightCheckpoint();
   dangerDirty = true;
   S.P.tile = -1; S.P.hazIn = null;
@@ -2977,6 +2978,11 @@ const keys = new Set();
 const joy = {x:0, y:0, active:false};
 let mouseHeld = false;
 
+function guardIntent(P){
+  const wantBlock = S.cls==='guard' && !S.hub && (keys.has('KeyQ') || blockHeld) && (P.sta > 3 || tb('unbreak') || P.blocking) && S.time >= P.shieldLock;
+  if(S.cls==='guard')rimGuard.press(keys.has('KeyQ')||blockHeld,wantBlock);
+  if(wantBlock){ if(!P.blocking){ P.blocking=true; P.blockStart=S.time; SFX.p.raise(); } } else { if(P.blocking) SFX.p.lower(); P.blocking=false; }
+}
 /* ================= Update ================= */
 function update(dt){
   S.time += dt;
@@ -2998,8 +3004,7 @@ function update(dt){
   const sMax = staMax();
   // the guard's shield drains stamina while raised; once knocked away it needs a moment
   // (with «Несокрушимый» the shield stays up even out of breath)
-  const wantBlock = S.cls==='guard' && !S.hub && (keys.has('KeyQ') || blockHeld) && (P.sta > 3 || tb('unbreak') || P.blocking) && S.time >= P.shieldLock;
-  if(wantBlock){ if(!P.blocking){ P.blocking=true; P.blockStart=S.time; SFX.p.raise(); } } else { if(P.blocking) SFX.p.lower(); P.blocking=false; }
+  guardIntent(P);
   const sprint = !P.blocking && (keys.has('ShiftLeft')||keys.has('ShiftRight')||joy.sprint) && (fwd||str) && P.sta > 1;
   S.sprinting = sprint && !S.hub;
   // stamina comes back faster with «Лёгкое дыхание» and «Зелье прыти», slower with «Кость в горле»
@@ -3066,6 +3071,7 @@ function update(dt){
   // --- mimic ambush
   for(const c of chests.slice()) if(c.mimic && hyp(c.x-P.x,c.z-P.z) < 1.1) revealMimic(c);
   // --- monsters, companion, projectiles, clouds
+  windlass.step(dt); if(S.over)return;
   updateMonsters(dt); if(S.over) return;
   updateArena(dt);
   gearTick(dt);
@@ -3175,12 +3181,18 @@ function shoot(m, tg){
   const y0 = Math.min(1.2, m.h*.75), ty = P===S.P ? EYE-.25 : (P.h||1)*.6;
   const dx=P.x-m.x, dz=P.z-m.z, d=hyp(dx,dz)||1;
   projectiles.push({x:m.x+dx/d*.4, z:m.z+dz/d*.4, y:y0, vx:dx/d*sp, vz:dz/d*sp, vy:(ty-y0)/(d/sp), kind:k, owner:m, life:3});
+  if(S.cls==='guard')rimGuard.from(projectiles[projectiles.length-1],m);
   k==='arrow' ? SFX.p.arrow(m) : SFX.p.cast(m);
   FX.bump(m, true);
 }
 function updateProjectiles(dt){
   const P=S.P, C=compAlive();
   for(const p of projectiles.slice()){
+    if(p.rebound){
+      if(rimGuard.flight(p,dt)){projectiles=projectiles.filter(q=>q!==p); FX.dropProjectile(p)}
+      if(S.over)return;
+      continue;
+    }
     p.x += p.vx*dt; p.z += p.vz*dt; p.y += p.vy*dt; p.life -= dt;
     let dead = p.life<=0;
     if(!dead && solidTile(T(p.x),T(p.z)) && !roadGap(T(p.z)*W+T(p.x)) && !isStairs(T(p.x),T(p.z)) && !cageAt(T(p.x),T(p.z))){ dead=true; SFX.p.impact(p); }
@@ -3191,6 +3203,7 @@ function updateProjectiles(dt){
         if(m.hp<=0) killMonster(m, p.owner.ally ? `${p.owner.name} убивает ${m.acc}.` : `${m.name} гибнет от дротика.`); break; }
     }
     if(!dead && !(p.owner && p.owner.ally)){
+      if(P.blocking&&rimGuard.turn(p,dt))continue;
       if(hyp(p.x-P.x,p.z-P.z) < PR+.12){ dead=true; damagePlayer(p.owner, p.owner.atk, p.owner.ranged.status, false); }
       else if(C && !p.owner.trap && hyp(p.x-C.x,p.z-C.z) < C.r+.1){ dead=true; damageComp(p.owner, p.owner.atk, p.owner.ranged.status); }
     }
@@ -3924,6 +3937,7 @@ function interactTarget(){
   if(c) return {kind:'chest', c, text: S.cls==='thief' && c.mimic ? '<kbd>E</kbd> открыть сундук (от него веет злобой)' : '<kbd>E</kbd> открыть сундук', label:'Открыть'};
   const ladder = nightDanielTarget(); if(ladder) return ladder;
   const votive=memorial.target(); if(votive)return votive;
+  const catchBar=windlass.target(); if(catchBar)return catchBar;
   // talk to the companion when you look at them (not when they are somewhere behind your back)
   const C = compAlive(); if(C){ const dx = C.x-P.x, dz = C.z-P.z, d = hyp(dx, dz) || 1;
     if(d < 2.3 && (dx*-Math.sin(P.yaw) + dz*-Math.cos(P.yaw))/d > .55) return {kind:'comp', text:`<kbd>E</kbd> поговорить: ${C.name}`, label:'Говорить'}; }
@@ -3933,6 +3947,7 @@ function interact(){
   if(mode!=='play' || S.over) return;
   const t = interactTarget(); if(!t) return;
   if(t.kind==='votive'){memorial.share();return;}
+  if(t.kind==='windlass'){windlass.drop();return;}
   if(t.kind==='sluice'){memTurnValve();return;}
   if(t.kind==='decision'){nightDecision('amulet',t.it);return;}
   if(t.kind==='ascent'){if(S.depth===8)nightDecision('shaft');else nightAscend(false);return;}
@@ -4588,6 +4603,7 @@ function trySecret(){
 }
 function openSecret(){
   const s = S.secret, c = s.y*W + s.x; s.open = true; map[c] = 1;
+  cinder.crumble(s);
   const i = wallList.indexOf(c); if(i >= 0){ m4.makeScale(0, 0, 0); walls.setMatrixAt(i, m4); walls.instanceMatrix.needsUpdate = true; }
   if(secretObj){ levelGroup.remove(secretObj); secretObj = null; }
   FX.puff(s.x, s.y); FX.puff(s.x + (s.fx - s.x)*.5, s.y + (s.fy - s.y)*.5); SFX.p.collapse({x:s.x,z:s.y}); shake = Math.max(shake, .3); stat('caches');
@@ -7556,6 +7572,8 @@ function buildProps(){
 }
 /* ---------- level build & sync ---------- */
 function buildLevel(){
+  rimGuard.clear();
+  cinder.release();
   timber.clear();
   memorial.release();
   vaultRelease();
@@ -7628,6 +7646,8 @@ function buildLevel(){
   tuning.mount(shutter);
   timber.litter();
   memorial.mount();
+  windlass.mount();
+  cinder.mount();
   tilesDirty = true;
 }
 let compObj = null, roosterObj = null, cageObj = null, prisonerObj = null, cloudObjs = new Map();
@@ -7641,11 +7661,13 @@ function syncTiles(){
   walls.instanceColor.needsUpdate=true; floors.instanceColor.needsUpdate=true; ceils.instanceColor.needsUpdate=true;
 }
 function syncWorld(dt){
+  cinder.tick(dt);
   if(S?.depth===5) memoryRecord();
   if(vault?.haunt) memoryTick(vault.haunt);
   tuning.draw(dt);
   timber.tick(dt);
   memorial.tick(dt);
+  windlass.draw();
   const P=S.P, live = mode==='play' || mode==='dead';
   const viewDist = scene.fog.far + 2.5;
   memWaterStep(dt);
@@ -7946,6 +7968,7 @@ function updateCamera(dt){
   memoryGrip.lantern(dt,isG,lit,fl_);
   camera.updateMatrixWorld();
   figWorkshop.alignLight(isG);
+  if(isG)rimGuard.paint();
   (isG ? held.wick2 : held.wick).getWorldPosition(tmpV);
   candleLight.position.copy(tmpV);
   sky.position.copy(camera.position);
@@ -7955,6 +7978,7 @@ function updateCamera(dt){
   candleLight.intensity = (P.candle>0 ? (S.hub ? 1.4 : 2.0*(.55 + .45*cf)) : tb('eternal') ? 1.2 : .9) * (sh ? .45 : 1) * (1 + Math.sin(time*11)*.07 + Math.sin(time*27.3)*.05 + (Math.random()-.5)*.04);
   waxGlint(cf,lit,r,lean,fl_);
   memoryGrip.afterglow(lit,fl_,isG,lean);
+  if(vault?.wake)surfaceWake.tick(vault,lit,fl_);
   scene.fog.far += ((r + (S.theme && S.theme.outdoor ? 5 : 2.4)) - scene.fog.far)*Math.min(1,dt*3);
 }
 
@@ -12975,6 +12999,7 @@ function vaultFinish(){
     else{
       if(S.arch?.sluice)v.facades=v.facades.filter(o=>!memSluiceCore(o.s));
       vaultSanctuary(v);
+      if(S.arch?.windlass)v.omit.add(nightIndex(S.arch.windlass.catch));
       if(S.theme.cave)vaultCaves(v);else vaultInterior(v);
       if(S.arena)vaultArena(v);
       if(stairs)vaultDescent(v);
@@ -13027,7 +13052,7 @@ function vaultInterior(v){
         box(0,.064,.076,.209,h-.079,.161,wood,.93);
         for(const y of [.23,1.568,2.139])box(0,y,.094,.234,.081,.168,iron,1.13);
       }
-      if(span>1&&span<=10&&line%3===0&&(dx===1||dz===1)&&!roof.has(i)){
+      if(span>1&&span<=10&&line%3===0&&(dx===1||dz===1)&&!roof.has(i)&&!windlass.overlaps(x,z,dx,dz,span)){
         const H=2.257;box(0,H,span/2,.22,.181,span+.11,wood,1.1);
         for(const j of [0,1]){
           const d=j*span,a=j?-1:1;
@@ -16168,6 +16193,7 @@ function roadBanks(v,a){
     if(typeof roadPool==='function')roadPool(kind,batch,v,a,mat);
     else vaultPlace(batch,'Глубина '+kind,mat);
     if(wet&&a.tide?.open)memTideMount(v,a.tide);
+    if(wet&&(v.depth===3||v.depth===6))surfaceWake.mount(v,mat);
   }
 }
 function roadSoftWall(n){return memSluiceCore(n)||roadGap(n)||(typeof roadIsPier==='function'&&roadIsPier(n))||(typeof roadCathedralPier==='function'&&roadCathedralPier(n))}
@@ -17711,6 +17737,7 @@ const memoryGrip=(()=>{
     if(guard){
       sh.position.set(bx-(bx-.03)*k+.006*mv*Math.cos(bobPh),-.36+.16*k+.009*mv*Math.sin(bobPh)-.024*brace,-.55+.136*k+.043*brace);
       sh.rotation.set(-.018*rv+.108*brace,-.35*k+.008*turn-.1*brace,.103*k+.082*recoil-.019*mv*Math.sin(bobPh));
+      rimGuard.pose(sh);
     }
     const root=guard?sh:held.c,wick=guard?held.wick2:held.wick;
     const wax=root.userData.stick;
@@ -19787,6 +19814,1184 @@ function memoryGrasp(o,b,t,k,sound){
     }
   }
 }
+
+/* ------ Candle moths ------ */
+// На огонь. One little flock per *existing* sealed cache. No changes to the
+// floor RNG, loot, sound dispatch, saved secret or collision grid.
+const cinder=(()=>{
+  let room;
+  const smooth=x=>{x=clamp(x,0,1);return x*x*(3-2*x)};
+  function listening(s,p,moving,lit){
+    if(!s||s.open||!lit||moving>.12)return false;
+    const nx=s.fx-s.x,nz=s.fy-s.y,dx=p.x-s.x,dz=p.z-s.y,d=hyp(dx,dz);
+    // Require a direct view of the outer seam, not just proximity in plan.
+    return d<=3.85 && dx*nx+dz*nz>.55 && (dx*Math.sin(p.yaw)+dz*Math.cos(p.yaw))>d*.23
+      &&los(p.x,p.z,s.x+.57*nx,s.y+.57*nz);
+  }
+  function release(){
+    if(!room)return;
+    for(const obj of [room.wings,room.rubble]){
+      if(!obj)continue;
+      obj.parent?.remove(obj);obj.dispose?.();obj.geometry.dispose();obj.material.dispose();
+    }
+    room=null;
+  }
+  function mount(){
+    const s=S.secret;
+    if(!s||s.open||S.hub)return;
+    room={s,nx:s.fx-s.x,nz:s.fy-s.y,t:0,rest:0,weight:0,fold:0,age:-1,flock:[],bits:[],debt:0};
+  }
+  // Two articulated wings, dark torn tips, two eyespots and a narrow body.
+  // Bake pigment once. Only the positions change, in a single draw.
+  function hatch(v){
+    const g=new THREE.BufferGeometry(),col=[],faces=[];
+    const dark=new THREE.Color(0x482f24),ochre=new THREE.Color(0xe19740),ivory=new THREE.Color(0xffedcd);
+    for(let i=0;i<4;i++){
+      const pale=i%2?new THREE.Color(0xc3b7a4):new THREE.Color(0xf8dfa5);
+      const add=(a,b,c,color)=>{faces.push(a,b,c);for(let n=0;n<3;n++)col.push(color.r,color.g,color.b)};
+      const base=[[0,.62,0],[0,-.7,0],[-.099,.19,.09],[.099,.19,.09]];
+      add(0,1,2,dark);add(0,1,3,ochre);
+      for(const d of [-1,1]){
+        const b=base.length;
+        for(const [x,y,z] of [[.98,.97,0],[1.13,.37,0],[.83,-.17,0],[.68,-.65,0],[.24,-.77,0],[.58,.33,0],[.18,.18,0],[.79,.65,0],[.9,.26,0],[.76,.18,.043],[.55,.56,.043],[.39,.21,.043]])base.push([x*d,y,z]);
+        add(0,b+6,b+7,ivory);add(b+6,b+8,b+7,pale);add(b+6,b+2,b+8,pale);
+        add(b+7,b,b+1,dark);add(b+7,b+8,b+1,ochre);add(b+8,b+2,b+1,dark);
+        add(b+6,b+2,b+3,ivory);add(b+6,b+3,1,pale);add(b+3,1,b+4,dark);
+        add(b+9,b+10,b+11,dark);add(0,b,b+7,pale);
+      }
+      v.flock.push({base,faces:faces.splice(0),last:base.map(()=>[0,0,0]),p:new THREE.Vector3(),home:new THREE.Vector3()});
+    }
+    g.setAttribute('position',new THREE.BufferAttribute(new Float32Array(col.length),3).setUsage(THREE.DynamicDrawUsage));
+    g.setAttribute('color',new THREE.Float32BufferAttribute(col,3));
+    const obj=v.wings=new THREE.Mesh(g,new THREE.MeshBasicMaterial({color:0xc2b39f,vertexColors:true,side:THREE.DoubleSide}));
+    obj.name='На огонь';obj.frustumCulled=false;levelGroup.add(obj);
+  }
+  function fly(v,p){
+    if(v.weight<=0){if(v.wings)v.wings.visible=false;return}
+    if(!v.wings)hatch(v);
+    const {wings,s,nx,nz,t}=v,dx=Math.sin(p.yaw),dz=Math.cos(p.yaw),attr=wings.geometry.attributes.position;
+    wings.visible=true;
+    const h=roadHeight(s.fx,s.fy),d=hyp(p.x-s.x,p.z-s.y);
+    // Follow the wick from a little farther away, never cover the crosshair.
+    const wick=candleLight.position,reach=clamp(d-.84,0,.47);
+    const gx=wick.x-dx*reach+dz*reach*.27,gz=wick.z-dz*reach-dx*reach*.27,gy=wick.y+.115+.28*reach*Math.sin(p.pitch);
+    let at=0;
+    for(let i=0;i<v.flock.length;i++){
+      const a=v.flock[i],q=t-i*.34,phase=2*PI*Math.max(0,q)/(2.96+.34*i),
+        along=.5-.5*Math.cos(phase),u=Math.min(1,along*(1.11-.092*i))*v.weight*(1-v.fold),
+        orbit=.125*Math.sin(4.7*q+1.33*i)-.086*i+.076*Math.cos(3.2*t+2*i),width=(.23-.142*i)*(1-u)+orbit*u;
+      if(v.age<0){
+        const dist=.537+.092*Math.sin(i+q*7)**2;
+        a.p.set((s.x+dist*nx)*(1-u)+gx*u+nz*width,
+          (1.51+h-i*.21)*(1-u)+gy*u+.115*Math.sin(q*7.7+1.44*i)+.19*Math.sin(u*PI),
+          (s.y+dist*nz)*(1-u)+gz*u-nx*width);
+        a.home.copy(a.p);
+      }else{
+        const r=v.age;
+        a.p.set(a.home.x+nz*r*(i%2?.76:-.7)+nx*r*.25,a.home.y+r*(.96+.25*i),a.home.z-nx*r*(i%2?.76:-.7)+nz*r*.25);
+      }
+      const beat=1.28*Math.sin((31+i*3.2)*q+1.7*i),xw=Math.cos(beat),zw=Math.sin(beat);
+      const roll=.48*Math.sin(4.1*q+i*2)-.22*Math.cos(phase);
+      const co=Math.cos(roll),si=Math.sin(roll),turn=p.yaw+.42*Math.cos(5*q+3*i),cs=Math.cos(turn),sn=Math.sin(turn);
+      const size=(.062-.004*i)*v.weight*smooth(q*5)*(v.age<0?1:1-smooth(v.age/.67));
+      for(let j=0;j<a.base.length;j++){
+        const [x,y,z]=a.base[j],a1=x*xw*co-y*si,b1=x*xw*si+y*co,c1=z+Math.abs(x)*zw,xyz=a.last[j];
+        xyz[0]=a.p.x+(a1*cs+c1*sn)*size;xyz[1]=a.p.y+b1*size;xyz[2]=a.p.z+(c1*cs-a1*sn)*size;
+      }
+      for(const k of a.faces){const pt=a.last[k];attr.setXYZ(at++,pt[0],pt[1],pt[2])}
+    }
+    attr.needsUpdate=true;
+  }
+  // Pieces come from the struck face of the wall. Distribute them along the
+  // two jambs, leaving the passage clear. Use the actual floor for collisions.
+  function crumble(s){
+    const v=room;
+    if(!v||v.s!==s||v.age>=0)return;
+    v.age=0;
+    const roll=mulberry32(hashStr(S.seed+'/cinder/'+S.depth));
+    const mesh=new THREE.InstancedMesh(new THREE.BoxGeometry(1,1,1),
+      new THREE.MeshLambertMaterial({map:TM.wall.map,flatShading:true}),36);
+    mesh.name='Камни тайника';mesh.frustumCulled=false;
+    const uv=mesh.geometry.attributes.uv;
+    for(let i=0;i<uv.count;i++)uv.setXY(i,uv.getX(i)*.27+.3,uv.getY(i)*.15+.46);
+    v.rubble=mesh;v.matrix=new THREE.Object3D();levelGroup.add(mesh);
+    for(let i=0;i<36;i++){
+      const chip=i>=24,side=i%3===0?-1:i%3===2?1:(roll()>.5?1:-1);
+      const u=chip?roll()*.81-.4:(i%3-1)*.317+roll()*.034;
+      const scale=chip?.05+roll()*.07:.225+roll()*.08;
+      const y=chip?.65+roll()*1.04:.125+Math.floor(i/3)*.295;
+      v.bits.push({u,y:y+roadHeight(s.fx,s.fy),f:.34+roll()*.1,side,
+        du:side*(.56+.83*roll()),df:chip?.15+roll()*.92:-.51-roll()*.85,dy:(chip?1.12:.17)+roll()*1.48,
+        spin:(roll()-.5)*12,angle:0,w:scale,h:scale*(.48+.38*roll()),l:scale*(.55+.24*roll()),sleep:false});
+      mesh.setColorAt(i,new THREE.Color(chip?0xffddbc:0xf6efde).multiplyScalar(.61+roll()*.57));
+    }
+    stone(v,0);
+  }
+  function stone(v,dt){
+    const {nx,nz,s,matrix:m,rubble:mesh}=v;
+    v.debt+=dt;
+    const step=.01,count=Math.floor(v.debt/step);v.debt-=count*step;
+    for(let i=0;i<v.bits.length;i++){
+      const b=v.bits[i];if(b.sleep)continue;
+      for(let k=0;k<count;k++){
+        b.u+=b.du*step;b.y+=(b.dy-=9.5*step)*step;b.f+=b.df*step;b.angle+=b.spin*step;
+        if(Math.abs(b.u)>.49-b.w*.5){b.u=Math.sign(b.u)*(.49-b.w*.5);b.du*=-.23}
+        if(b.f>1.3||b.f<-.91){b.f=clamp(b.f,-.91,1.3);b.df*=-.19}
+        const floor=roadHeight(s.x+nx*b.f+nz*b.u,s.y+nz*b.f-nx*b.u)+b.h*.44;
+        if(b.y<floor&&b.dy<0){
+          b.y=floor;b.df*=.53;b.du*=.34;b.spin*=-.4;b.dy*=-.27;
+          if(b.dy<.37){b.sleep=true;break}
+        }
+      }
+      m.position.set(s.x+nx*b.f+nz*b.u,b.y,s.y+nz*b.f-nx*b.u);
+      m.rotation.set(b.sleep?.13*b.side:b.angle,Math.atan2(nx,nz)+.42*b.angle+PI*(i%2),b.sleep?.11*b.side:.62*b.angle);
+      m.scale.set(b.w,b.h,b.l);m.updateMatrix();mesh.setMatrixAt(i,m.matrix);
+    }
+    mesh.instanceMatrix.needsUpdate=true;
+  }
+  function tick(dt){
+    const v=room;if(!v||v.s!==S.secret)return;
+    dt=clamp(dt,0,.15);
+    const p=S.P;
+    if(v.age>=0){
+      if(v.age<2.1)stone(v,dt);
+      v.age+=dt;
+      v.rubble.visible=hyp(p.x-v.s.x,p.z-v.s.y)<scene.fog.far+1;
+      if(v.age<.67){v.t+=dt;fly(v,p)}else if(v.wings)v.wings.visible=false;
+      return;
+    }
+    const look=mode==='play'&&listening(v.s,p,S.moving,p.candle>0||tb('eternal'));
+    v.rest=look?v.rest+dt:0;
+    // Momentarily fold the swarm back to the seam as the player
+    // approaches. A snuffed wick, turn or broken sightline dismisses it.
+    const folding=v.weight>0&&mode==='play'&&!look&&listening(v.s,p,0,p.candle>0||tb('eternal'));
+    v.fold=clamp(v.fold+dt*(folding?2.45:-2.2),0,1);
+    v.weight=clamp(v.weight+dt*(v.rest>=.5?4:folding?-.37:-3.4),0,1);
+    v.t=v.weight>0?v.t+dt:0;
+    fly(v,p);
+  }
+  return {mount,release,tick,crumble,listening};
+})();
+
+
+/* ------ cellar chandelier ------ */
+// An optional one-shot trap in the high bay before the second seal.
+// A negative age means latched. Physics belongs to the game clock, even
+// when the chandelier is outside the frustum or no renderer is running.
+const windlass=(()=>{
+  const height=2.06,stop=.197,travel=height-stop,pawl=.12,gravity=10.6;
+  const impact=pawl+Math.sqrt(2*travel/gravity),rest=impact+2.35,radius=1.28;
+  const trap=()=>S?.depth===2&&!S.hub?S.arch?.windlass:null;
+  const fall=t=>height-.5*gravity*Math.max(0,t-pawl)**2;
+  const pin=t=>[t.x-.31*t.dx,t.z-.31*t.dz];
+  function plan(){
+    if(S.depth!==2||!S.arch||!stairs||nightIsReturning()||trap())return;
+    // Fit to the finished layout. Do not shift enemies, loot, stairs,
+    // secret entrances or RNG. No floor cells are carved or blocked.
+    const avoid=[...items,...chests,...S.traps,...S.gates.values(),...S.props,
+      ...S.special.map(o=>o.act),S.merchant,S.altar,S.prison,S.rooster,
+      S.secret,S.nightDaniel?.spot,stairs].filter(Boolean);
+    const safe=(x,z,r)=>!avoid.some(o=>hyp(x-o.x,z-(o.z??o.y))<r)
+      &&!hazards.some(h=>hyp(x-h.x,z-h.z)<h.r+r-.46);
+    const reach=bfsFrom(T(S.P.x),T(S.P.z),new Int32Array(W*H));
+    const clear=(x,z)=>walkable(x,z)&&reach[z*W+x]!==9999;
+    const levers=[];
+    for(let x=40;x<=46;++x)for(let z=12;z<=18;++z){
+      if(!clear(x,z)||!safe(x,z,1.81)||S.reserved.has(z*W+x))continue;
+      for(const [dx,dz] of [[0,1],[1,0],[0,-1],[-1,0]]){
+        const back=(z-dz)*W+x-dx;
+        if(map[back]||roadSoftWall(back)||S.reserved.has(back)||!clear(x+dx,z+dz))continue;
+        if(S.secret&&nightIndex(S.secret)===back)continue;
+        levers.push({x,z,dx,dz});
+      }
+    }
+    const guard=monsters.find(m=>m.boundToExit);
+    let best=-Infinity,site;
+    for(let x=43;x<=46;++x)for(let z=14;z<=16;++z){
+      if(!clear(x,z)||!safe(x,z,1.88)||DIRS.some(([a,b])=>
+        !clear(x+a,z+b)||roadHeight(x+a,z+b)!==0))continue;
+      for(const c of levers){
+        const dx=x-c.x,dz=z-c.z,r=hyp(dx,dz);
+        if(r<2.8||r>5.28||dx*c.dx+dz*c.dz<.75||!los(c.x,c.z,x,z))continue;
+        // A straight run of clear ground matters more than absolute distance.
+        let free=true;
+        for(let i=1;i<12;i++)if(!clear(T(c.x+dx*i/12),T(c.z+dz*i/12)))free=false;
+        if(!free)continue;
+        const score=-(Math.abs(3.43-r)+Math.abs(45-x)*.49+Math.abs(15-z)*.73)
+          +Number(c.dz===1&&c.x<=42)*2.65+Number(c.x<=41)*.86
+          +Number(guard&&los(guard.x,guard.z,x,z))*1.36
+          +Number(clear(c.x-1,c.z)&&safe(c.x-1,c.z,1.62))*.93
+          +Math.min(1.33,monsters.filter(m=>!m.ally&&hyp(x-m.x,z-m.z)<3.8).length*.42);
+        if(score>best){best=score;site={x,z,catch:c,age:-1}}
+      }
+    }
+    if(!site)return;
+    S.arch.windlass=site;
+    // Keep an ascent collapse from replacing the release wall or its landing.
+    const c=site.catch;
+    S.reserved.add(nightIndex(c)-c.dx-c.dz*W);
+    for(let i=0;i<=6;++i){
+      const x=T(c.x+(site.x-c.x)*i/6),z=T(c.z+(site.z-c.z)*i/6);
+      S.reserved.add(z*W+x);
+    }
+    for(const [dx,dz] of DIRS)S.reserved.add((site.z+dz)*W+site.x+dx);
+  }
+  function overlaps(x,z,dx,dz,span){
+    const f=trap();if(!f)return false;
+    const u=clamp((f.x-x)*dx+(f.z-z)*dz,0,span);
+    return hyp(f.x-x-u*dx,f.z-z-u*dz)<1.36;
+  }
+  // Estimate the window for the glint on the catch. Damage always checks
+  // where the actual moving target is when the rim reaches its height.
+  const touch=m=>pawl+Math.sqrt(2*clamp(travel-(m.h||.75),0,travel)/gravity);
+  const reachOf=m=>radius+Math.min(.18,(m.r||.2)*.5);
+  function glint(f){
+    return monsters.some(m=>{
+      if(m.ally||m.hp<=0||hyp(m.x-f.x,m.z-f.z)>6)return false;
+      const speed=m.stun>0||m.wind>0||m.ranged||!m.moving?0:
+        m.speed*(m.st?.slow?.55:1)*(m.charging>0?3.3:1);
+      const vx=speed*(m.charging>0?m.cdx:Math.sin(m.yaw));
+      const vz=speed*(m.charging>0?m.cdz:Math.cos(m.yaw));
+      const x=m.x-f.x,z=m.z-f.z;
+      const t=clamp(-(x*vx+z*vz)/(speed*speed||1),touch(m),impact);
+      return hyp(x+vx*t,z+vz*t)<=reachOf(m)&&los(f.x,f.z,m.x,m.z);
+    });
+  }
+  function target(){
+    const f=trap();if(!f||f.age>=0)return;
+    const p=S.P,c=f.catch,[x,z]=pin(c);
+    if(hyp(p.x-x,p.z-z)>1.52||(p.x-c.x)*c.dx+(p.z-c.z)*c.dz<-.45||!los(p.x,p.z,x,z))return;
+    const ready=glint(f);
+    return {kind:'windlass',label:'Обрушить',text:ready?
+      '<kbd>E</kbd> обрушить люстру сейчас':'<kbd>E</kbd> обрушить люстру'};
+  }
+  function drop(){
+    if(!target())return false;
+    const f=trap();
+    f.age=0;
+    // Keep only nearby IDs during the fall. A monster can be struck once.
+    // Slimes born during the impact do not inherit their parent's injury.
+    f.targets=monsters.filter(m=>!m.ally&&hyp(m.x-f.x,m.z-f.z)<9).map(m=>m.id);
+    dirty=true;return true;
+  }
+  function strike(f,m){
+    const master=m.mini||m.boss||m.boundToExit;
+    const damage=master?Math.max(0,Math.min(m.hp-1,Math.floor(m.maxhp*.25))):
+      Math.round(14*(1+.6*S.cycle));
+    m.hp-=damage;
+    m.stun=Math.max(m.stun||0,master?.74:1.16);
+    m.wind=m.charging=m.moving=0;
+    FX.hit(m);FX.pop(m,damage?'−'+damage:'оглушён',damage?'crit':'miss');
+    if(m.hp<=0)killMonster(m,'Люстра давит '+m.acc+'.');
+    else wake(m);
+    S.lastCombat=S.time;
+    dirty=true;
+  }
+  function step(dt){
+    const f=trap();if(!f||f.age<0||f.age>=rest||!(dt>0))return;
+    const old=f.age;
+    f.age=Math.min(rest,f.age+dt);
+    if(old>=impact)return;
+    for(const m of monsters.slice()){
+      if(m.ally||m.hp<=0||!monsters.includes(m)||!f.targets.includes(m.id)||f.age<touch(m))continue;
+      if(hyp(m.x-f.x,m.z-f.z)>reachOf(m)||!los(f.x,f.z,m.x,m.z))continue;
+      f.targets.splice(f.targets.indexOf(m.id),1);
+      strike(f,m);
+      if(S.over)break;
+    }
+    if(f.age>=impact){
+      if(hyp(S.P.x-f.x,S.P.z-f.z)<7)shake=Math.max(shake,.258);
+      delete f.targets;
+    }
+  }
+  function mount(){
+    const f=trap();if(f&&vault)vault.windlass=bellCrown(f);
+  }
+  function draw(){if(vault?.windlass)vault.windlass()}
+  return {plan,trap,target,drop,step,overlaps,glint,draw,mount,height,impact,rest,radius,fall,pawl};
+})();
+
+// The same indexed ironwork hangs, breaks apart, then stays on the floor.
+// Only the time of the fall is stored. Local seeds and 100 Hz integration
+// reconstruct the fragments on the return without saving renderer objects.
+function bellCrown(f){
+  const {sin,cos,hypot,max,min,exp}=Math;
+  const {height,impact,rest,radius,fall,pawl}=windlass;
+  const rnd=mulberry32(hashStr(S.seed+'/iron/'+S.cycle)),range=(a,b)=>a+(b-a)*rnd();
+  const tau=PI*2,ink=0x302a2b,iron=0x5e5551,edge=0xa98c63,gold=0xe6b767,
+    rust=0x985032,wax=0xffe6aa,oak=0x7d5031,blood=0xc9371b;
+  const root=new THREE.Group(),rig=new THREE.Group();
+  root.name='Люстра';root.position.set(f.x,roadStand(f.x,f.z),f.z);
+  levelGroup.add(root);root.add(rig);
+  const own=(...assets)=>vault.owned.push(...assets);
+  const shaded=new THREE.MeshStandardMaterial({map:DETAIL.map,roughness:.66,metalness:.21,
+    side:THREE.DoubleSide,vertexColors:true,emissive:0x020103});
+  shaded.color.setRGB(.37,.33,.31);
+  const housing=shaded.clone(),handle=shaded.clone();
+  housing.color.setRGB(.217,.193,.18);
+  own(shaded);
+  function paint(k,parent,mat=shaded){
+    const g=k.geometry(),obj=new THREE.Mesh(g,mat);
+    own(g);if(mat!==shaded)own(mat);
+    obj.receiveShadow=mat.isMeshStandardMaterial;
+    parent.add(obj);return obj;
+  }
+  const stand=vaultKit(),bar=vaultKit(),ironwork=vaultKit(),fire=vaultKit(),pool=vaultKit();
+  const F=stand.frame(),B=bar.frame(),K=ironwork.frame(),L=fire.frame(),P=pool.frame();
+  const polar=(a,h,r,l=1)=>[sin(a)*r,h,cos(a)*r,l];
+  const c=f.catch,X=c.x-f.x-c.dx*.5,Z=c.z-f.z-c.dz*.5,Y=roadStand(c.x,c.z);
+  const W=stand.frame(X,Z,c.dx,c.dz);
+  // A ratchet on a pegged oak board. The gilded grip is on its own pivot.
+  W.box(0,Y+.18,.042,.62,1.96,.122,oak,1.24,.018);
+  W.box(0,Y+.245,.109,.42,1.82,.043,ink);
+  for(const s of [-1,1]){
+    W.box(.26*s,Y+.146,.094,.069,2.025,.091,iron,1.13);
+    for(const y of [.24,.46,1.48,1.93])W.rod([s*.26,Y+y,.13],[s*.26,Y+y,.178],.052,.033,gold,.96,5);
+  }
+  for(const y of [.35,1.515,1.888])W.box(0,Y+y,.152,.714,.086,.084,iron,1.18,.012);
+  W.rod([0,Y+.991,.092],[0,Y+.991,.149],.329,.338,ink,1,12);
+  for(let i=0;i<16;i++){
+    const a=i*tau/16,q=(r,j)=>[sin(a+j)*r,Y+.992+cos(a+j)*r];
+    W.stone([q(.212,0),q(.346,.06),q(.354,.234),q(.284,.39),q(.212,.393)],.135,.19,i%2?edge:rust,1.04);
+  }
+  W.rod([0,Y+.991,.158],[0,Y+.991,.203],.214,.157,iron,1,10);
+  B.beam([0,0,0],[0,.371,0],.086,gold,1.18);
+  B.rod([0,.067,.002],[0,.306,.002],.037,.057,ink,1.08,6);
+  B.rod([0,0,-.08],[0,0,.052],.094,.088,gold,1.29,7);
+  B.rod([0,0,.05],[0,0,.071],.044,.036,rust,.84,6);
+  for(const s of [-1,1]){
+    B.rod([0,.363,0],[s*.166,.363,0],.055,.065,blood,1.48,7);
+    for(const x of [.041,.132,.178])B.rod([s*(x-.01),.363,0],[s*(x+.011),.363,0],.074,.074,gold,1.45,7);
+  }
+  const grip=paint(bar,root,handle);
+  grip.position.set(X+c.dx*.229,Y+.991,Z+c.dz*.229);
+  // A cable runs from the catch round the sheave to the load hook.
+  const ceiling=vaultAt(f.x,f.z),hook=ceiling-.108;
+  const ux=X+c.dx*.216,uz=Z+c.dz*.216;
+  W.rod([0,Y+1.204,.194],[0,Y+2.123,.214],.038,.036,edge,1,6);
+  W.rod([-.077,Y+2.124,.197],[.077,Y+2.124,.197],.122,.122,iron,1.12,8);
+  W.rod([-.114,Y+2.124,.197],[.114,Y+2.124,.197],.057,.057,gold,1.28,7);
+  F.rod([ux,Y+2.191,uz],[0,hook-.038,0],.034,.034,iron,1.24,6);
+  F.rod([ux+.02,Y+2.205,uz],[.02,hook-.024,0],.013,.013,edge,1.24,4);
+  F.rod([0,ceiling+.066,0],[0,hook+.039,0],.299,.24,iron,1.15,10);
+  F.rod([0,hook+.041,0],[0,hook-.046,0],.141,.135,edge,1.14,8);
+  const crown=.604;
+  F.rod([0,hook,0],[0,height+crown+.026,0],.048,.041,iron,1.15,7);
+  F.rod([0,height+crown+.055,0],[0,height+crown+.014,0],.095,.079,gold,1,7);
+  paint(stand,root,housing);
+
+  // Iron, wax, spokes and chain links are separate rigid pieces in one mesh.
+  const parts=[];
+  function piece(p,kind,fn){
+    const from=ironwork.count();fn();
+    const [x,y,z]=p,d=hypot(x,z)||1,dir=Math.atan2(x,z)+range(-.34,.34);
+    const v=kind===0?range(.7,1.56):kind===2?range(.2,1.25):range(1.05,2.67);
+    parts.push({from,to:ironwork.count(),x,y:y+fall(impact),z,ox:x,oy:y,oz:z,
+      vx:sin(dir)*v,vz:cos(dir)*v,vy:kind===2?range(-2.2,-.77):range(.78,2.52),
+      axis:new THREE.Vector3(z/d+range(-.76,.76),range(-.48,.48),-x/d+range(-.76,.76)).normalize(),
+      omega:range(3.2,kind===0?7:13)*(rnd()<.5?1:-1),angle:0,q:new THREE.Quaternion(),done:false});
+  }
+  // Alternate broadside and edge-on forged links along a real 3D sling.
+  function necklace(a){
+    const radial=[sin(a),cos(a)],links=6;
+    for(let i=0;i<links;i++){
+      const anchor=t=>polar(a,crown-.527*t/links,.037+.905*t/links);
+      const q=anchor(i+.5);
+      piece(q,2,()=>{
+        const line=(u,v)=>{
+          const p=anchor(i+.5+v);
+          if(i%2){p[0]+=.503*u*radial[0];p[1]+=.862*u;p[2]+=.503*u*radial[1]}
+          else {p[0]+=u*radial[1];p[2]-=u*radial[0]}
+          return p;
+        };
+        const oct=(r,b)=>[line(-.47*r,-b),line(.47*r,-b),line(r,-.56*b),line(r,.56*b),
+          line(.47*r,b),line(-.47*r,b),line(-r,.56*b),line(-r,-.56*b)];
+        const p=oct(.058,.659),q=oct(.031,.491);
+        K.link(p,q,i%2?edge:iron,1.25);
+        const j=i%2?[.016*radial[1],0,-.016*radial[0]]:[.009*radial[0],.016,.009*radial[1]];
+        K.link(p,p.map(a=>a.map((v,k)=>v+j[k])),iron,.84);
+      });
+    }
+  }
+  for(let i=0;i<4;i++)necklace(i*PI*.5+PI/12);
+  piece([0,crown-.036,0],2,()=>{
+    K.rod([0,crown-.115,0],[0,crown+.015,0],.148,.084,edge,1.24,8);
+    K.rod([0,crown-.124,0],[0,crown-.079,0],.166,.164,iron,1.36,8);
+  });
+  const facets=12;
+  for(let i=0;i<facets;i++){
+    const a=tau*i/facets,b=a+tau/facets,q=(a+b)*.5;
+    const V=ironwork.frame(0,0,sin(q),cos(q));
+    piece(polar(q,.005,.938),0,()=>{
+      const band=(l,h,r,s,col,k)=>{
+        const profile=t=>[polar(t,l,r),polar(t,l,s),polar(t,h,s),polar(t,h,r)];
+        const lo=profile(a),hi=profile(b);
+        K.link(lo,hi,col,k);K.plate(lo,col,k*.64);K.plate(hi,col,k*.64);
+      };
+      band(-.071,.088,.879,1.026,ink,1.18);
+      band(.055,.108,.858,1.055,edge,1.17);
+      band(-.084,-.046,.855,1.057,i%3?edge:rust,1.03);
+      // A chevron in the web, pierced on both sides, with an iron drop.
+      V.stone([[-.147,.06],[0,-.164],[.147,.06],[0,.012]],.985,1.022,edge,1.21);
+      V.stone([[-.076,.022],[0,-.186],[.072,.022],[0,.13]],1.011,1.041,iron,1.23);
+      V.rod([0,-.009,1.033],[0,-.009,1.069],.038,.026,gold,1.43,5);
+      for(const s of [-1,1]){
+        V.rod([s*.184,.009,.981],[s*.184,.009,1.022],.024,.019,gold,1.32,5);
+        V.beam([s*.13,.09,.928],[s*.192,.175,.912],.031,edge,1.23);
+      }
+      V.rod([0,.066,.923],[0,.151,.923],.051,.105,edge,1.24,7);
+      V.rod([0,.145,.923],[0,.172,.923],.113,.104,iron,1.37,7);
+    });
+    const h=range(.27,.404);
+    piece(polar(q,(.17+h)*.5,.923),1,()=>{
+      V.rod([0,.166,.923],[0,h,.923],.059,.047,wax,1.41,7);
+      V.rod([.032,h,.961],[.026,.129,.959],.024,.009,wax,1.16,4);
+      V.rod([0,h-.006,.923],[0,h+.033,.923],.011,.008,ink,.91,4);
+    });
+    const candle=fire.frame(0,0,sin(q),cos(q));
+    const t=range(.101,.177);
+    candle.rod([0,h,.923],[0,h+t*.36,.923],.016,.045,0xff4105,2.28,5);
+    candle.rod([0,h+t*.36,.923],[.025,h+t,.923],.044,.002,0xff750e,2.19,5);
+    candle.rod([0,h+.004,.926],[0,h+t*.59,.93],.034,.027,0xffdb95,2.86,5);
+    // Warm glints under the rim hold up at quarter candle.
+    L.plate([polar(a,-.088,1.021),polar(b,-.088,1.021),polar(b,-.088,1.039),polar(a,-.088,1.039)],0xe17b2b,.58);
+    if(!(i%3)){
+      piece(polar(q,-.031,.492),2,()=>{
+        V.beam([0,-.054,.049],[0,.014,.923],.061,iron,1.41);
+        V.beam([0,-.048,.31],[0,.082,.909],.029,edge,1.13);
+      });
+    }
+  }
+  piece([0,-.091,0],0,()=>{
+    K.rod([0,.044,0],[0,-.09,0],.098,.169,iron,1.33,9);
+    K.rod([0,-.083,0],[0,-.167,0],.182,.069,gold,1.24,9);
+    K.rod([0,-.153,0],[0,-.193,0],.092,.039,iron,1.35,7);
+  });
+  const body=paint(ironwork,rig),flames=paint(fire,rig,
+    new THREE.MeshBasicMaterial({vertexColors:true,side:THREE.DoubleSide}));
+  // A scalloped pool of candlelight and flecks of reflected brass. The
+  // brighter edge warns when an enemy is moving into the falling rim.
+  for(let i=0;i<48;i++){
+    const a=tau*i/48,b=tau*(i+1)/48;
+    const light=(a,r,k)=>polar(a,.011,r,k);
+    P.plate([[0,.011,0,.19],light(a,radius,.091),light(b,radius,.091)],0xff9a47);
+    P.plate([light(a,radius,.091),light(b,radius,.091),light(b,1.49,0),light(a,1.49,0)],0xffa245);
+    if(i%4){
+      P.plate([light(a,radius,.21),light(b,radius,.27),light(b,radius-.041,.39),light(a,radius-.041,.19)],0xffbd63);
+    }else{
+      P.plate([light(a,radius+.051,.69),light(a+.062,radius-.167,.48),light(b,radius+.051,.69)],0xffc577);
+    }
+  }
+  const glow=paint(pool,root,new THREE.MeshBasicMaterial({vertexColors:true,transparent:true,
+    depthWrite:false,blending:THREE.AdditiveBlending,side:THREE.DoubleSide}));
+  const lamp=!S.prison&&!auxLight.intensity?auxLight:null;
+  if(lamp){lamp.color.setHex(0xff9f51);lamp.distance=5.38}
+  const pos=body.geometry.attributes.position,norm=body.geometry.attributes.normal;
+  const initial=pos.array.slice(),face=norm.array.slice(),vec=new THREE.Vector3();
+  // Retain a small convex support set for each part. Every contact uses
+  // the stepped height at the point, not just the centre of the tile.
+  for(const g of parts){
+    const limits=new Set();
+    for(const dx of [-1,0,1])for(const dy of [-1,0,1])for(const dz of [-1,0,1]){
+      if(!dx&&!dy&&!dz)continue;
+      let best=-Infinity,at=-1;
+      for(let j=g.from;j<g.to;j++){
+        const d=pos.getX(j)*dx+pos.getY(j)*dy+pos.getZ(j)*dz;
+        if(d>best){best=d;at=j}
+      }
+      limits.add(at);
+    }
+    g.support=[...limits].map(i=>[pos.getX(i)-g.ox,pos.getY(i)-g.oy,pos.getZ(i)-g.oz]);
+    // The narrowest support span gives a stable rest on the broad face,
+    // instead of leaving iron teeth balanced indefinitely on their tips.
+    g.flat=new THREE.Vector3(0,1,0);let width=Infinity;
+    for(let i=g.from;i<g.to;i+=4){
+      const a=norm.getX(i),b=norm.getY(i),c=norm.getZ(i);
+      if(a*a+b*b+c*c<.8)continue;
+      let lo=Infinity,hi=-Infinity;
+      for(const [x,y,z] of g.support){const d=x*a+y*b+z*c;lo=min(lo,d);hi=max(hi,d)}
+      if(hi-lo<width){width=hi-lo;g.flat.set(a,b,c)}
+    }
+  }
+  body.frustumCulled=false;
+  function free(x,z){return walkable(T(x+f.x),T(z+f.z))}
+  const up=new THREE.Vector3(0,1,0);
+  function integrate(g,t){
+    const x=g.x+.01*g.vx,z=g.z+.01*g.vz;
+    if(free(x,g.z))g.x=x;else g.vx*=-.42;
+    if(free(g.x,z))g.z=z;else g.vz*=-.42;
+    g.vy-=.106;g.y+=g.vy*.01;g.angle+=g.omega*.01;
+    if(g.toRest)g.q.slerp(g.toRest,.147);else g.q.setFromAxisAngle(g.axis,g.angle);
+    let lift=-Infinity;
+    for(const p of g.support){
+      vec.set(...p).applyQuaternion(g.q);
+      const y=roadStand(f.x+g.x+vec.x,f.z+g.z+vec.z)+.007;
+      lift=max(lift,y-g.y-vec.y);
+    }
+    if(lift<0&&!g.toRest)return;
+    g.y+=lift;
+    g.vy=-min(g.vy,0)*.32;g.omega*=.69;g.vx*=.63;g.vz*=.63;
+    if(!g.toRest&&(g.vy<.47||t>1.37)){
+      vec.copy(g.flat).applyQuaternion(g.q);
+      if(vec.y<0)vec.negate();
+      g.toRest=new THREE.Quaternion().setFromUnitVectors(vec,up).multiply(g.q);
+    }
+    if(g.toRest&&g.q.angleTo(g.toRest)<.004){
+      // Check every tip once at sleep, including narrow ornaments that
+      // fell between the support samples during flight.
+      let base=-Infinity;
+      for(let j=g.from;j<g.to;j++){
+        const i=j*3;
+        vec.set(initial[i]-g.ox,initial[i+1]-g.oy,initial[i+2]-g.oz).applyQuaternion(g.q);
+        base=max(base,roadStand(f.x+g.x+vec.x,f.z+g.z+vec.z)-vec.y);
+      }
+      g.y=base+.007;g.done=true;
+    }
+  }
+  function transform(){
+    for(const g of parts)for(let j=g.from;j<g.to;j++){
+      const i=3*j;
+      vec.set(initial[i]-g.ox,initial[i+1]-g.oy,initial[i+2]-g.oz).applyQuaternion(g.q);
+      pos.setXYZ(j,g.x+vec.x,g.y+vec.y,g.z+vec.z);
+      vec.set(face[i],face[i+1],face[i+2]).applyQuaternion(g.q);
+      norm.setXYZ(j,vec.x,vec.y,vec.z);
+    }
+    pos.needsUpdate=norm.needsUpdate=true;
+    body.geometry.computeBoundingSphere();
+  }
+  // Short-lived sparks and stone dust need only two draws, even on impact.
+  let sparks,dust,sim=-1;
+  const matrix=new THREE.Object3D(),col=new THREE.Color();
+  function burst(smoke,n){
+    const mat=new THREE.MeshBasicMaterial(smoke?{transparent:true,opacity:.32,depthWrite:false}:{});
+    const geo=smoke?new THREE.DodecahedronGeometry(1,0):new THREE.OctahedronGeometry(1,0);
+    const obj=new THREE.InstancedMesh(geo,mat,n);
+    obj.frustumCulled=false;root.add(obj);own(mat,geo);
+    obj.userData.bits=Array.from({length:n},(_,i)=>{
+      const a=range(0,tau),r=range(.27,1.06);
+      obj.setColorAt(i,smoke?col.setHex(i%2?0x76604a:0x523c2c):col.setRGB(3.31,range(.29,1.15),.017));
+      return {x:sin(a),z:cos(a),r,u:range(.77,3.1),v:range(1.54,4.59),s:range(.61,1.16),life:range(.71,1)};
+    });
+    return obj;
+  }
+  function plume(o,t,smoke){
+    let j=0;
+    for(const a of o.userData.bits){
+      const k=t/a.life/(smoke?1.77:.84);
+      if(k>=1)continue;
+      const r=a.r+a.u*(1-exp(-t*3.1))*(smoke?.22:.39);
+      const x=r*a.x,z=r*a.z,ground=roadStand(f.x+x,f.z+z);
+      if(!free(x,z))continue;
+      const y=smoke?ground+.07+.58*t*a.s:ground+.119+t*(a.v-5.3*t);
+      if(y<ground)continue;
+      const s=a.s*(1-k)*(smoke?.093+t*.615:.019);
+      matrix.position.set(x,y,z);matrix.rotation.set(a.x*4+t*3,a.z+t,a.v+t*4);
+      matrix.scale.set(s,smoke?s*.87:s*2.83,s);matrix.updateMatrix();
+      o.setMatrixAt(j++,matrix.matrix);
+    }
+    o.count=j;o.visible=j>0;o.instanceMatrix.needsUpdate=true;
+    if(smoke)o.material.opacity=.25*max(0,1-t*.58);
+  }
+  let finished=false;
+  return function draw(){
+    const a=f.age,t=a-impact,idle=a<0,d=hyp(f.x-S.P.x,f.z-S.P.z);
+    root.visible=d<scene.fog.far+4.8;
+    if(finished||!root.visible){if(lamp&&a>=rest)lamp.intensity=0;return}
+    const hot=idle&&d<7.2&&windlass.glint(f),clock=S.time;
+    handle.color.setRGB(hot?.78:.38,hot?.42:.243,hot?.15:.187);
+    const release=idle?0:min(1,a/.146),bend=sin(PI*release);
+    grip.rotation.set(0,Math.atan2(c.dx,c.dz),-.32-2.37*release-.22*bend,'YXZ');
+    const flicker=1+.09*sin(clock*13)+.043*cos(clock*22);
+    if(t<0){
+      const loose=idle?1:max(0,1-a/pawl);
+      const sway=sin(2.87*clock)*.041*loose;
+      rig.position.set(sway,fall(a)+.045*bend,.037*cos(2.87*clock)*loose);
+      rig.rotation.set(.023*cos(2.87*clock)*loose+.072*sin(max(0,a)*PI/impact),
+        .095*sin(clock*1.65)*loose,.034*sin(2.87*clock)*loose-.083*bend);
+      flames.scale.y=.94+.059*flicker+.025*sin(clock*19);
+      flames.material.color.setScalar(flicker);
+      glow.material.opacity=(hot?1.23:idle?.45:.76)*flicker;
+      if(lamp){
+        lamp.position.set(f.x,rig.position.y+.038,f.z);
+        lamp.intensity=1.84*flicker;
+      }
+    }else{
+      rig.position.set(0,0,0);rig.rotation.set(0,0,0);
+      flames.visible=glow.visible=false;
+      const frame=Math.floor(100*t);
+      if(sim!==frame){
+        for(let i=max(1,sim+1);i<=frame;++i)for(const g of parts)if(!g.done)integrate(g,i*.01);
+        transform();sim=frame;
+      }
+      if(t<1.8&&!sparks){sparks=burst(false,vault.rich?82:44);dust=burst(true,vault.rich?24:14)}
+      if(sparks){plume(sparks,t,false);plume(dust,t,true)}
+      if(lamp){lamp.position.set(f.x,.43,f.z);lamp.intensity=5.87*max(0,1-t/.36)**2}
+      finished=a>=rest;
+    }
+  };
+}
+
+/* ------ Guard · rim of the shield ------ */
+// A ranged parry spends one fresh raise. The existing melee timer, normal
+// block and shield-break rules still run independently. No save data.
+const rimGuard=(()=>{
+  let player=null,down=false,opened=-9,ready=-9;
+  const launch=new WeakMap();
+  function clear(){
+    player=null;down=false;opened=ready=-9;
+    rimLight.clear();
+  }
+  function press(key,want){
+    if(player!==S.P){clear();player=S.P}
+    if(!want)opened=-9;
+    if(key&&!down&&want&&!player.blocking&&S.time>=ready){
+      opened=S.time;ready=S.time+.46;
+    }
+    down=key;
+  }
+  function from(p,m){launch.set(p,{x:m.x,z:m.z,t:S.time})}
+  // First intersection of a finite segment with a hit circle. Keep the
+  // fraction, since the nearer actor wins even if the array is in reverse.
+  function enter(x,z,dx,dz,cx,cz,r){
+    x-=cx;z-=cz;
+    const c=x*x+z*z-r*r;
+    if(c<=0)return 0;
+    const a=dx*dx+dz*dz,b=x*dx+z*dz,d=b*b-a*c;
+    return a>0&&b<0&&d>=0?(-b-Math.sqrt(d))/a:Infinity;
+  }
+  const solid=(x,z)=>!inB(x,z)||(solidTile(x,z)&&!roadGap(z*W+x)&&!isStairs(x,z)&&!cageAt(x,z));
+  // A swept point against the expanded tile boxes. Gaps, stair openings
+  // and prison bars pass missiles exactly as they do on the inbound leg.
+  function wall(x,z,dx,dz){
+    const R=.522;
+    let first=Infinity;
+    for(let i=Math.ceil(Math.min(x,x+dx)-R);i<=Math.max(x,x+dx)+R;i++)
+      for(let j=Math.ceil(Math.min(z,z+dz)-R);j<=Math.max(z,z+dz)+R;j++){
+        if(!solid(i,j))continue;
+        let lo=0,hi=1;
+        if(dx){const u=(i-x)/dx,h=R/Math.abs(dx);lo=Math.max(lo,u-h);hi=Math.min(hi,u+h)}
+        if(dz){const u=(j-z)/dz,h=R/Math.abs(dz);lo=Math.max(lo,u-h);hi=Math.min(hi,u+h)}
+        if(lo<=hi)first=Math.min(first,lo);
+      }
+    return first;
+  }
+  function turn(p,dt){
+    const P=S.P,age=S.time-opened,m=p.owner;
+    if(S.over||P!==player||S.cls!=='guard'||!P.blocking||!down||P.invuln>S.time||
+       age<0||age>=.16*(1+tb('parryWin'))||!m?.ranged||m.ally||m.trap||
+       (p.kind!=='arrow'&&p.kind!=='dark'&&p.kind!=='fire'))return false;
+    const fee=6*(1-Math.min(.6,tb('bulwark')));
+    if(P.sta<fee)return false;
+    const fx=-Math.sin(P.yaw),fz=-Math.cos(P.yaw),v=hyp(p.vx,p.vz);
+    // Look into the actual incoming vector, not the archer's current cell.
+    if(!v||-(p.vx*fx+p.vz*fz)<.79*v)return false;
+    const dx=p.vx*dt,dz=p.vz*dt,x=p.x-dx,z=p.z-dz;
+    const at=enter(x,z,dx,dz,P.x,P.z,PR+.12);
+    if(at>1||wall(x,z,dx,dz)<=at)return false;
+    p.x=x+dx*at;p.z=z+dz*at;
+    const speed=p.kind==='arrow'?11.8:9.55;
+    // The reticle picks a direction once. Within six degrees, allow for a
+    // short sidestep measured since release. No tracking after contact.
+    let target=null,best=.105,range=6,side=0;
+    for(const o of monsters){
+      if(o.ally||o.hp<=0)continue;
+      const ex=o.x-p.x,ez=o.z-p.z,u=ex*fx+ez*fz,w=ez*fx-ex*fz;
+      if(u<=.05||u>10.5||Math.abs(w)>=best*u||!los(p.x,p.z,o.x,o.z))continue;
+      best=Math.abs(w)/u;target=o;side=w;range=u;
+    }
+    const a=launch.get(p);
+    if(target===m&&a&&S.time-a.t>.075){
+      const cross=(m.z-a.z)*fx-(m.x-a.x)*fz;
+      side+=clamp(cross*range/(speed*(S.time-a.t)),-.62,.62);
+    }
+    const bend=clamp(side/range,-.195,.195),s=speed/Math.sqrt(1+bend*bend);
+    p.vx=(fx-fz*bend)*s;p.vz=(fz+fx*bend)*s;
+    p.y=EYE-.10;
+    p.vy=((target?clamp(target.h*.62,.44,1.19):.78)-p.y)*speed/Math.max(1.75,range);
+    p.life=10.5/speed;
+    p.rebound={atk:m.atk,start:S.time,x:p.x,z:p.z};
+    opened=-9;
+    P.sta-=fee;P.staT=.6;
+    if(hasRel('badge'))P.sta=Math.min(staMax(),P.sta+15);
+    if(tb('counter'))P.counter=true;
+    S.lastCombat=S.time;
+    memoryGrip.bash(true);
+    rimLight.contact();
+    return true;
+  }
+  function flight(p,dt){
+    const t=Math.min(dt,p.life),dx=p.vx*t,dz=p.vz*t;
+    let at=wall(p.x,p.z,dx,dz),hit=null;
+    // Keep the original floor-relative combat space. A downward return
+    // whose low target sidestepped should strike the floor, not fly under it.
+    if(t>0&&p.vy<0)at=Math.min(at,(.055-p.y)/(p.vy*t));
+    for(const m of monsters){
+      if(m.hp<=0||m.ally)continue;
+      const k=enter(p.x,p.z,dx,dz,m.x,m.z,m.r+.102);
+      if(k<=1&&k<at&&!solid(T(m.x),T(m.z))){hit=m;at=k}
+    }
+    const step=Math.min(1,at);
+    p.x+=dx*step;p.z+=dz*step;p.y+=p.vy*t*step;p.life-=t;
+    if(at>1)return p.life<=0;
+    rimLight.strike(p,hit);
+    if(hit){
+      const dmg=Math.max(1,Math.round(mitigate(p.rebound.atk*.9,hit.def)));
+      hit.hp-=dmg;wake(hit);S.lastCombat=S.time;
+      FX.hit(hit);FX.pop(hit,'−'+dmg,'gold');
+      if(hit.hp<=0)killMonster(hit,`Отбитый выстрел сражает ${hit.acc}.`);
+    }
+    return true;
+  }
+  return {clear,press,from,turn,flight,pose:sh=>rimLight.pose(sh),paint:()=>rimLight.paint()};
+})();
+
+// One lazy, reusable batch of low-poly flecks. All vertices have world
+// coordinates and use the normal depth test, including the rim flash.
+const rimLight=(()=>{
+  let panel=null,verts,inks,n=0,catchAt=-9,catchPoint=null,fleck=null;
+  const white=[3.05,2.38,1.26],amber=[2.6,.89,.16],rust=[1.49,.28,.05],
+    dark=[.89,.38,2.2],steel=[1.09,1.35,1.51];
+  // Borrow the existing transient point light only while it is idle.
+  // Never compete with a ring or a spell already in progress.
+  let borrowed=null;
+  function release(){
+    if(!borrowed)return;
+    const a=fxLight.position,b=borrowed;
+    if(a.x===b.x&&a.y===b.y&&a.z===b.z&&fxLight.intensity===b.light)fxLight.intensity=0;
+    borrowed=null;
+  }
+  function glint(p,f){
+    if(fxLight.intensity>0)return;
+    let x,y,z,light=0,tone=0xffac43;
+    if(f>=0&&f<.23){
+      ({x,y,z}=fleck);light=(fleck.hit?2.45:1.36)*(1-f/.23)**2;
+    }else if(p){
+      x=p.x;y=p.y+roadHeight(p.x,p.z);z=p.z;
+      const d=hyp(x-S.P.x,z-S.P.z);
+      if(d>8.5||!los(S.P.x,S.P.z,x,z))return;
+      light=(p.rebound?1.42:.94)*clamp((d-.18)/.88,.27,1)*clamp((8.5-d)/2,0,1);
+      if(!p.rebound)tone=p.kind==='fire'?0xff6627:0xba83ff;
+    }else return;
+    fxLight.position.set(x,y,z);fxLight.color.setHex(tone);fxLight.intensity=light;
+    borrowed={x,y,z,light};
+  }
+  function clear(){
+    release();
+    catchAt=-9;catchPoint=fleck=null;
+    if(panel){panel.visible=false;if(panel.parent)panel.parent.remove(panel)}
+  }
+  function contact(){catchAt=S.time;catchPoint=null}
+  function strike(p,hit){
+    fleck={x:p.x,y:p.y+roadHeight(p.x,p.z),z:p.z,t:S.time,hit};
+  }
+  // The wrist gives, then turns the broad face away so the return flight
+  // is visible even if the player keeps holding the shield.
+  function pose(sh){
+    const t=S.time-catchAt;
+    if(t<0||t>=.39)return;
+    const pulse=(a,b)=>{const u=clamp((t-a)/(b-a),0,1);return u*u*(3-2*u)};
+    const load=pulse(0,.047),snap=pulse(.045,.157),w=1-pulse(.16,.39);
+    const p=sh.position,r=sh.rotation;
+    p.x+=(.146-.019*load+.183*snap-p.x)*w;
+    p.y+=(-.216-.026*load+.045*snap-p.y)*w;
+    p.z+=(-.441+.066*load-.166*snap-p.z)*w;
+    r.x+=(-.08+.19*load-.37*snap-r.x)*w;
+    r.y+=(-.20+.13*load-.56*snap-r.y)*w;
+    r.z+=(-.045+.119*load-.288*snap-r.z)*w;
+  }
+  function begin(){
+    if(!panel){
+      const shape=new THREE.BufferGeometry();
+      verts=new THREE.BufferAttribute(new Float32Array(160*18),3);
+      inks=new THREE.BufferAttribute(new Float32Array(160*18),3);
+      verts.setUsage(THREE.DynamicDrawUsage);inks.setUsage(THREE.DynamicDrawUsage);
+      shape.setAttribute('position',verts);shape.setAttribute('color',inks);
+      const mat=new THREE.MeshBasicMaterial({vertexColors:true,transparent:true,
+        blending:THREE.AdditiveBlending,depthWrite:false,side:THREE.DoubleSide,fog:false});
+      panel=new THREE.Mesh(shape,mat);
+      panel.name='Искры на кромке';panel.frustumCulled=false;panel.renderOrder=9;
+    }
+    if(panel.parent!==levelGroup)levelGroup.add(panel);
+    n=0;
+  }
+  function point(x,y,z,c,g){
+    verts.setXYZ(n,x,y,z);inks.setXYZ(n,c[0]*g,c[1]*g,c[2]*g);n++;
+  }
+  // Two triangles taper at both ends. The long axis is a real 3D vector.
+  function dash(x,y,z,dx,dy,dz,r,c,g=1){
+    if(n+6>verts.count||g<.015||r<.0002)return;
+    const a=camera.position,vx=a.x-x,vy=a.y-y,vz=a.z-z;
+    let u=dy*vz-dz*vy,v=dz*vx-dx*vz,w=dx*vy-dy*vx;
+    const k=r/(Math.hypot(u,v,w)||1);u*=k;v*=k;w*=k;
+    const i=x+dx*.32,j=y+dy*.32,h=z+dz*.32;
+    point(x,y,z,c,g);point(i+u,j+v,h+w,c,g);point(i-u,j-v,h-w,c,g);
+    point(i-u,j-v,h-w,c,g);point(i+u,j+v,h+w,c,g);point(x+dx,y+dy,z+dz,c,g*.09);
+  }
+  function rays(x,y,z,r,c,g,phase,spokes){
+    const M=camera.matrixWorld.elements;
+    for(let i=0;i<spokes;i++){
+      const a=phase+i*PI*2/spokes,d=r*(i%2?.54:1),u=Math.cos(a)*d,v=Math.sin(a)*d;
+      dash(x,y,z,M[0]*u+M[4]*v,M[1]*u+M[5]*v,M[2]*u+M[6]*v,r*.127,c,g);
+    }
+  }
+  function shower(o,t,hand){
+    if(!o||t<0||t>.32)return;
+    const r=hand?.084:o.hit?.31:.21,s=r/.21;
+    const flash=Math.max(0,1-t/.135);
+    if(flash>0){
+      rays(o.x,o.y,o.z,r*(1.29-.58*flash),amber,flash*.86,.31,8);
+      rays(o.x,o.y,o.z,r*.74,white,flash,-.16,4);
+    }
+    for(let i=0;i<(hand?16:21);i++){
+      const a=i*2.39996,u=.39+((i*37)%11)*.064;
+      const life=.122+(i*17%13)*.0145,f=1-t/life;
+      if(f<=0)continue;
+      const vx=Math.cos(a)*s*u*1.98,vy=(.51+Math.sin(a)*1.95)*s*u,
+        vz=Math.sin(4.79*i)*s*u*1.83;
+      const x=o.x+vx*t,y=o.y+vy*t-3.98*t*t,z=o.z+vz*t,tail=.012+.024*f;
+      dash(x,y,z,-vx*tail,(-vy+7.96*t)*tail,-vz*tail,
+        s*(.0038+.0047*f),i%4?amber:white,f);
+    }
+  }
+  function streak(p){
+    const out=!!p.rebound,arrow=p.kind==='arrow',colour=out?amber:arrow?steel:p.kind==='fire'?rust:dark;
+    const x=p.x,y=p.y+roadHeight(x,p.z),z=p.z;
+    const speed=hyp(p.vx,p.vz)||1,ux=-p.vx/speed,uz=-p.vz/speed;
+    const dist=hyp(x-S.P.x,z-S.P.z);
+    const span=out?Math.min(1.77,hyp(x-p.rebound.x,z-p.rebound.z)*.81):Math.min(1.03,(3-p.life)*speed);
+    if(out&&!arrow){
+      // The core turns warm from the impact. Keep the old colour at the
+      // edge for a few frames so it still reads as the same spell.
+      const g=projMesh.get(p),age=S.time-p.rebound.start;
+      if(g){
+        const k=clamp(1-age/.107,0,1);
+        g.scale.set(1+.21*k,1-.30*k,1-.23*k);
+        if(age>.041){
+          g.children[0].material.color.setRGB(3.1,1.81,.61);
+          g.children[1].material.color.setHex(age<.17&&p.kind==='dark'?0x9a54ec:0xff781f);
+        }
+      }
+    }
+    const fade=clamp((9-dist)/2,0,1);
+    const phase=S.time*9.1;
+    const rad=out?.125:arrow?.047:.121;
+    if(out&&span<.31)return;
+    if(out||arrow)rays(x,y,z,rad*.94,out?white:steel,.68*fade,phase,4);
+    if(span<.06||!fade)return;
+    const h=(roadHeight(x+ux*span,z+uz*span)-roadHeight(x,z))/span-p.vy/speed;
+    const width=out?.029:arrow?.018:.034;
+    if(out){
+      // A paired helix of cooling sparks leaves the hot core. In a
+      // head-on view its radial separation gives the tail perspective.
+      for(const sign of [-1,1]){
+        let a=x,b=y,c=z;
+        for(let i=1;i<=5;i++){
+          const f=i/5,theta=phase*.52-f*2.85,d=span*f;
+          const radius=sign*(.032+f*.23)*clamp(span/.94,0,1);
+          const sx=uz*Math.cos(theta)*radius,sz=-ux*Math.cos(theta)*radius;
+          const ex=x+ux*d+sx,ey=y+h*d+Math.sin(theta)*radius-.046*f*f,ez=z+uz*d+sz;
+          dash(a,b,c,ex-a,ey-b,ez-c,width*(1.17-.8*f),i<3?white:i<5?amber:rust,fade*(1-.65*f));
+          a=ex;b=ey;c=ez;
+        }
+      }
+    }
+    dash(x,y,z,ux*span,h*span,uz*span,width,colour,fade*.97);
+    // Offset broken strakes stay legible in a head-on view, where a single
+    // straight trail would project to a dot behind the missile.
+    for(let i=0;i<(out?8:6);i++){
+      const a=i*2.4+phase,f=(i+.45)/(out?9:7),d=f*span;
+      const v=rad*(1.18+f*.46),sx=uz*Math.cos(a)*v,sz=-ux*Math.cos(a)*v,sy=Math.sin(a)*v;
+      const tail=Math.min(.29,span-d),amp=(1-f*.68)*fade;
+      dash(x+ux*d+sx,y+h*d+sy,z+uz*d+sz,
+        ux*tail+sx*.62,h*tail+sy*.62,uz*tail+sz*.62,
+        width*(out?.72:.62),i%3||!out?colour:white,amp);
+    }
+  }
+  function paint(){
+    const t=S.time-catchAt,f=fleck?S.time-fleck.t:1;
+    release();
+    if(frontEnd||S.over||(!projectiles.length&&t>.32&&f>.32)){if(panel)panel.visible=false;return}
+    begin();
+    if(t>=0&&t<.32){
+      if(!catchPoint)catchPoint=held.sh.localToWorld(new THREE.Vector3(-.163,.216,.004));
+      shower(catchPoint,t,true);
+      if(t<.119){
+        const q=held.sh.localToWorld(new THREE.Vector3(-.159,.216,.006));
+        const e=held.sh.localToWorld(new THREE.Vector3(-.041,.304,.033));
+        dash(q.x,q.y,q.z,e.x-q.x,e.y-q.y,e.z-q.z,.0077,white,1-t/.12);
+      }
+    }
+    shower(fleck,f,false);
+    let hot=null;
+    for(const p of projectiles)if(!p.owner?.trap&&!p.owner?.ally){
+      streak(p);
+      if(p.rebound||(!hot&&p.kind!=='arrow'))hot=p;
+    }
+    glint(hot,f);
+    panel.visible=n>0;
+    panel.geometry.setDrawRange(0,n);verts.needsUpdate=inks.needsUpdate=true;
+  }
+  return {clear,contact,strike,pose,paint,struck:m=>fleck?.hit===m};
+})();
+
+/* ------ water and the reflected wick ------ */
+// Interference on the existing basin, after its real sluice and foam have been
+// attached. Everything below belongs to this floor's vault and to the play clock.
+const surfaceWake=(()=>{
+  // A 32 KiB relief plate, generated once, sampled with hard pixels. The two
+  // halves hold mineral hollows and the inverted dish, wax and trailing light.
+  function relief(deep){
+    const data=new Uint8Array(128*64*4);
+    const sat=v=>Math.min(1,Math.max(0,v)),sq=v=>v*v,abs=Math.abs;
+    for(let j=0;j<64;j++)for(let i=0;i<64;i++){
+      const n=(j*128+i)*4,s=i-31.5,r=hash3(i,j,163),grain=r-.5;
+      if(deep){
+        // Asymmetrical basins. The lower rims and the ridge between them
+        // take a little light. The cuts down to the centre take none.
+        const v=(j-29.5+.05*s)/32,u=s/32+.032*v-.036*v*v,
+          b=abs(u),side=u<0?-1:1,sd=b-.302+.015*side,
+          edge=Math.hypot(u/(.808-.29*Math.max(0,v+.05)),v*1.07)+.066*grain,
+          cut=v+.217+.043*side-.061*sd,
+          socket=Math.hypot(sd/.235,cut/(.189+.02*side))+.13*grain,
+          bridge=Math.hypot((b-.079)/.044,(v-.13-.42*(b-.075))/.056),
+          vein=abs(sd+.036*Math.sin(16*v))*(1.9+Math.max(0,cut)),
+          gash=Math.hypot((u-.021+.013*Math.sin(v*18))/.213,(v-.545)/.335)+.12*grain;
+        const shell=sat((1.04-edge)*3.3),brow=sat(1-abs(socket-1.13)*3.7),
+          jaw=sat(1-abs(gash-1.084)*5.8),tears=sat(1-vein*13)*sat(1-abs(v-.093)*4.7);
+        let stone=.094+.096*u+.107*v+.056*grain+.107*sat(1-abs(edge-.76)*9)-
+          .095*tears+.207*brow+.201*jaw;
+        stone+=.258*sat(1-b*6.86)*sat(1-abs(v+.054)*4.2);
+        stone+=.174*sat(1-abs(b-.473)*6)*sat(1-abs(v-.034)*6);
+        stone+=.165*sat(1-abs(b-.317-.204*v)*15)*sat(1-abs(v-.45)*2.65);
+        stone*=sat((socket-.842)*4.1)*sat((gash-.911)*5.8)*sat((bridge-.875)*3.14);
+        if(gash<1.035&&v<.324&&abs(u)<.149&&Math.floor(i/2)%2)stone+=sat((gash-.709)*2)*.223;
+        data[n]=255*shell;
+        data[n+1]=255*sat(Math.floor(stone*(.94+.5*grain)*20)/20);
+        data[n+2]=255*sat(1.38-Math.hypot((sd+.029)/.036,(cut+.002)/.044));
+        data[n+3]=255*sat(.28+grain*.59+.64*sat(1-abs(edge-.96)*10));
+      }
+      // Candle upside down. Dark metal reads through the broken water as a
+      // handful of warm edges. Guard's sconce is cut off above the dish.
+      const k=n+256,h=j-42,x=abs(s),t=j-15;
+      let red=0,green=0,blue=0,cover=0;
+      if(j<16&&x<9+j*.63){
+        red=.19+grain*.09+.095*(j%3);green=red*.61;blue=red*.4;cover=.55*sat(j*.21);
+      }
+      if(t>=-3&&t<4&&x<17-.52*t*t){
+        red=(j===16||j===17?.54:.25)+grain*.23;green=red*.59;blue=red*.25;cover=.78;
+      }
+      if(t>=3&&t<25&&x<4.2+.63*grain){
+        red=.69+.147*grain+.035*s+.006*t;green=.79*red;blue=.49*red;cover=.83;
+      }
+      if(h>=0&&h<15&&abs(s+.009*h*h)<4.35-.269*h){
+        red=1;green=.966-.011*h;blue=.823-.034*h;cover=1;
+      }
+      const heat=.52*Math.exp(-.012*sq(s)-.0047*sq(h-4));
+      data[k]=255*sat(red+.78*heat);data[k+1]=255*sat(green+.465*heat);
+      data[k+2]=255*sat(blue+.21*heat);data[k+3]=255*sat(cover+heat);
+    }
+    const ink=new THREE.DataTexture(data,128,64,THREE.RGBAFormat,THREE.UnsignedByteType);
+    ink.magFilter=ink.minFilter=THREE.NearestFilter;ink.generateMipmaps=false;
+    ink.needsUpdate=true;
+    return ink;
+  }
+  const header=`
+    uniform sampler2D swPlate;
+    uniform vec4 swA,swB,swPose,swLight,swHollow;
+    // Two travelling crests with a short, fainter wave behind each.
+    vec3 swRing(vec2 point,vec4 drop){
+      vec2 dir=point-drop.xy;
+      float radius=length(dir),delta=radius-drop.z;
+      float peak=max(0.,1.-abs(delta)*20.);
+      float trail=max(0.,1.-abs(delta+.158)*27.);
+      return vec3(dir/max(radius,.015)*(peak-trail*.75),peak+.469*trail)*drop.w;
+    }
+  `;
+  const normals=`
+    vec3 swWave=vec3(0.);
+    if(swA.w+swB.w>.001&&rpLamp.x>.001){
+      vec2 swPixel=floor(rpP.xz*48.+.5)/48.;
+      swWave=swRing(swPixel,swA)+swRing(swPixel,swB);
+      rpN+=swWave.xy*1.52;
+    }
+  `;
+  const glass=`
+    if(swLight.x>.001){
+      vec2 swD=rpP.xz-swPose.xy;
+      vec2 swP=vec2(dot(swD,vec2(-swPose.w,swPose.z)),-dot(swD,swPose.zw));
+      float swK=swWave.z*(.67+.31*rpR);
+      rpLight+=vec3(.143,.339,.395)*swK;
+      if(abs(swP.x)<1.66&&abs(swP.y)<2.13){
+        // Wind bands jog the wick from side to side. A wave striking the
+        // image splits the outline of its flame.
+        float swRow=floor(swP.y*39.+.44*rpR);
+        float swChip=fract(52.982*fract(swRow*.06711+.0026*rpLamp.w))-.5;
+        float swBend=.037*rpR+.041*rpThird+swChip*(.047+.049*rpRipple)+.152*swWave.x;
+        vec2 swUv=swP*vec2(1.087,.855)+vec2(.5,.662);
+        swUv.x+=swBend+swLight.y*max(0.,swUv.y-.65);
+        swUv.y+=.019*rpS+.007*swChip+.098*swWave.y;
+        swUv.y-=max(0.,.66-swUv.y)*swLight.w;
+        if(abs(swUv.x-.5)<.49&&abs(swUv.y-.5)<.496){
+          vec4 swInk=texture2D(swPlate,vec2(.5+.5*swUv.x,swUv.y));
+          float swLine=clamp(.809+.367*rpThird+.55*swChip-.64*swK,.056,1.);
+          float swPower=swLight.x*swLine*(1.-smoothstep(.15,.83,max(swHollow.x,swHollow.y)));
+          swPower*=1.-swLight.z*(1.-smoothstep(.14,.28,swUv.y));
+          rpLight*=1.-.73*swPower*swInk.a;
+          rpLight+=swInk.rgb*swInk.rgb*swPower*1.13;
+        }
+  `;
+  const deepWater=`
+        if(swHollow.x>.001){
+          float swRush=swHollow.z,swTear=swHollow.w;
+          vec2 swMark=vec2(swP.x+.086*swHollow.x,swP.y+.388+.059*swRush);
+          swMark+=vec2(swBend*.554+.098*swWave.y,.016*rpN.x+.012*swChip);
+          swMark.x+=swTear*(.631*rpS+.53*swChip);
+          swMark/=vec2(.842+.633*swRush,1.176+.284*swRush);
+          // The lower split is pinched at first. The upper sockets stay
+          // stationary while it opens. The last of the fire lights both.
+          swMark.y+=max(0.,swMark.y-.159)*mix(2.271,.029,swHollow.y);
+          if(abs(swMark.x)<.998&&abs(swMark.y)<.998){
+            vec4 swRock=texture2D(swPlate,swMark*vec2(.25,.5)+vec2(.25,.5));
+            float swSkin=swRock.g*(.861+.268*rpR+.235*rpS+.449*swRush+.228*swRock.a);
+            vec3 swHue=mix(vec3(.263,.461,.415),vec3(.651,.48,.29),clamp(.23+.41*swMark.x+.2*swRush,0.,1.));
+            vec3 swBed=swSkin*swHue+vec3(.00022,.0007,.0012);
+            swBed+=swRock.b*vec3(1.,.693,.315)*swHollow.y*(.856+.46*swRush);
+            float swWet=swRock.r*swHollow.x*clamp(1.21-swTear*1.87+swRock.a,.0,1.);
+            rpLight=mix(rpLight,swBed,swWet);
+            rpLight+=vec3(.23,.41,.42)*swRock.a*swRock.r*swTear*swHollow.x;
+          }
+        }
+  `;
+  function mount(v,material){
+    const deep=v.depth===6,ink=relief(deep),vec=()=>({value:new THREE.Vector4(0,0,0,0)});
+    v.owned.push(ink);
+    const uniforms={swPlate:{value:ink},swA:vec(),swB:vec(),swPose:vec(),swLight:vec(),swHollow:vec()};
+    const seed=hashStr(S.seed+'!still!'+S.cycle+'!'+Number(!!S.road?.up));
+    v.wake={uniforms,prev:null,front:null,spent:false,released:false,
+      ready:deep&&seed%100<68,last:S.time,after:S.time+1.29,
+      near:Infinity,still:0,lastDrop:-4,travel:0,turn:0,
+      waves:[{u:uniforms.swA.value,start:-5},{u:uniforms.swB.value,start:-5}],next:0};
+    const inherited=material.onBeforeCompile,key=material.customProgramCacheKey();
+    material.customProgramCacheKey=()=>key+'-surface-1';
+    material.onBeforeCompile=shader=>{
+      inherited.call(material,shader);
+      Object.assign(shader.uniforms,uniforms);
+      const n='normal=normalize(normal+mat3(viewMatrix)*vec3(rpN.x,.0,rpN.y)*.105);',
+            color='gl_FragColor.rgb=mix(rpLight*.037,rpLight,rpWick);';
+      shader.fragmentShader=header+shader.fragmentShader
+        .replace(n,normals+n)
+        .replace(color,glass+(deep?deepWater:'')+'\n      }\n    }\n'+color);
+    };
+  }
+  function ring(w,t,x,z,power,inward=false){
+    const q=w.waves[w.next];w.next=1-w.next;
+    q.u.set(x,z,0,0);q.start=t;q.power=power;q.inward=inward;
+  }
+  function spread(w,t){
+    for(const a of w.waves){
+      const age=t-a.start;
+      if(age<0||age>=1.43){a.u.w=0;continue}
+      const u=age/1.43;
+      a.u.z=a.inward?1.83*(1-u):.052+2.55*u*(1.34-.34*u);
+      a.u.w=a.power*memoryEase(age,0,.099)*(1-memoryEase(age,a.inward?1.18:.21,1.43));
+    }
+  }
+  // Take contact only at a physical lip. Exposed flagstones on the lowering
+  // causeway cease to be water cells, even though its hidden sheet still draws.
+  function bank(w,p,t,dx,dz,turn){
+    const x=T(p.x),z=T(p.z);
+    let sx=0,sz=0,best=1;
+    for(let i=x-1;i<=x+1;i++)for(let j=z-1;j<=z+1;j++){
+      if(roadGap(i+W*j)!=='water')continue;
+      const X=clamp(p.x,i-.48,i+.48),Z=clamp(p.z,j-.48,j+.48),
+            d=(p.x-X)**2+(p.z-Z)**2;
+      if(d<best){best=d;sx=X;sz=Z}
+    }
+    const distance=Math.sqrt(best),entered=distance<.92&&!(w.near<.92);
+    w.near=distance;
+    if(distance>=.98){w.travel=w.turn=0;return}
+    w.travel+=Math.hypot(dx,dz);w.turn+=Math.abs(turn);
+    const twist=w.turn>.395&&distance<.58,step=w.travel>.526;
+    if(t-w.lastDrop<.284||!entered&&!step&&!twist)return;
+    w.travel=w.turn=0;w.lastDrop=t;
+    const k=(twist&&!step&&!entered?.36:1.04)*(1.13-.61*distance);
+    ring(w,t,sx+.077*(sx-p.x),sz+.077*(sz-p.z),k);
+  }
+  function openWater(x,z,fx,fz){
+    for(let a=-1;a<=1;a++)for(let b=-1;b<=1;b++){
+      const u=x+.641*(a*fx-b*fz),v=z+.641*(a*fz+b*fx);
+      if(roadGap(T(u)+W*T(v))!=='water')return false;
+    }
+    return true;
+  }
+  function tick(v,lit,flame){
+    const w=v.wake,p=S.P,t=S.time,u=w.uniforms,lamp=u.swLight.value,ghost=u.swHollow.value;
+    if(!lit||S.over||frontEnd){
+      w.front=w.prev=null;w.still=w.travel=w.turn=0;w.near=Infinity;w.last=t;
+      ghost.set(0,0,0,0);lamp.x=0;return;
+    }
+    if(mode!=='play')return;
+    const dt=Math.max(0,t-w.last),prev=w.prev||(w.prev={x:p.x,z:p.z,yaw:p.yaw});
+    const dx=p.x-prev.x,dz=p.z-prev.z,turn=angDiff(prev.yaw,p.yaw);
+    prev.x=p.x;prev.z=p.z;prev.yaw=p.yaw;w.last=t;
+    // Stretch a reflection down the facets of a rough surface. The actual
+    // wick drives lateral motion, including the shield, the gait and the lean.
+    const fx=-Math.sin(p.yaw),fz=-Math.cos(p.yaw),key=candleLight.position,
+      hand=(key.z-p.z)*fx-(key.x-p.x)*fz,reach=(key.x-p.x)*fx+(key.z-p.z)*fz,
+      h=camera.position.y-memPoolY(),span=clamp(1.364+.45*(h-1.49)+.44*(p.pitch+.74)+.42*(reach-.347),.98,2.58),
+      x=p.x+fx*span-fz*hand,z=p.z+fz*span+fx*hand,fuel=clamp(p.candle/CANDLE_MAX,0,1);
+    const busy=v.haunt?.live||v.haunt?.stage||v.dread?.live||v.ebb&&v.ebb.level> -1.229;
+    u.swPose.value.set(x,z,fx,fz);
+    lamp.set((.63+.37*fuel)*flame.scale.x,flame.userData.f.material.rotation,
+      S.cls==='guard'?1:0,(1-fuel)*.97);
+    ghost.set(0,0,0,0);
+    if(busy)w.after=t+3.1;
+    if(!w.front){
+      if(dt>0){
+        if(dx*dx+dz*dz>1||dt>.246){w.travel=w.turn=w.still=0;w.near=Infinity}
+        else if(w.near===Infinity||dx||dz||turn)bank(w,p,t,dx,dz,turn);
+      }
+      if(w.ready&&!w.spent){
+        const calm=w.near<.825&&t>w.after&&p.pitch<-.3&&p.pitch>-1.19&&p.candle>0&&
+          Math.hypot(dx,dz)<.21*dt+.0001&&Math.abs(turn)<.49*dt+.0001&&
+          Math.abs(Math.atan2(h,span)+p.pitch)<.436&&memoryQuiet(t);
+        if(calm&&openWater(x,z,fx,fz))w.still+=Math.min(.1,dt);
+        else w.still=0;
+        if(w.still>=.54){
+          w.front={x,z,fx,fz,start:t};w.spent=true;
+          ring(w,t,x+.226*fx,z+.226*fz,.923,true);
+        }
+      }
+    }
+    const o=w.front;
+    if(o){
+      const age=t-o.start,e=memoryEase;
+      if(busy||!memoryQuiet(t)||age>3.32||Math.hypot(p.x-o.x,p.z-o.z)>4.95){
+        w.front=null;
+      }else{
+        // Leave the wick where the player stopped, even as the view turns.
+        // Pull the crests in, separate the hollows, rush back to the lip.
+        const creep=e(age,.04,1.49),rush=e(age,2.09,2.339),tear=e(age,2.582,3.019),
+          emerge=e(age,.531,1.69)*(1-e(age,2.597,3.08)),jaw=e(age,1.58,2.185),
+          retreat=.446*creep-.62*rush,slide=.134*creep-.122*rush,
+          X=o.x+o.fx*retreat-o.fz*slide,Z=o.z+o.fz*retreat+o.fx*slide;
+        if(age>2.492&&!w.released){
+          w.released=true;
+          ring(w,t,X,Z,1.16);
+          ring(w,t+.144,X+.121*o.fx,Z+.121*o.fz,.737);
+        }
+        if(age<3.055){
+          u.swPose.value.set(X,Z,o.fx,o.fz);
+          ghost.set(emerge,jaw,rush,tear);
+          lamp.y+=.094*creep;
+        }else lamp.x*=e(age,3.055,3.32);
+      }
+    }
+    spread(w,t);
+  }
+  return {mount,tick};
+})();
+/* ------ end water and the reflected wick ------ */
 
 /* ================= Boot ================= */
 renderSoundBtn();

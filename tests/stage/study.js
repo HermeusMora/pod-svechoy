@@ -4,6 +4,10 @@ const Studies=(()=>{
   const sel=$('chapter'),take=$('take'),stop=$('pauseFilm'),slow=$('slowFilm'),hint=$('studyText'),
     progress=$('studyTime'),bar=progress.firstElementChild,menu=$('studyMenu'),mini=$('studyMini');
   const scenes={
+    bell:['II · Люстра','Два гоблина заходят в круг под люстрой.','Дождись блика на рычаге и нажми E или «Обрушить».'],
+    parry:['VIII · Отражение','Первый выстрел Страж блокирует, второй возвращает.','Держи мага по центру. Вскинь щит (Q) перед попаданием.'],
+    moth:['V · На огонь','Мотыльки вылетают из шва и кружат над фитилём.','Замри у трещины. Подойди на шаг и ударь в стену.'],
+    surface:['VI · Под водой','Следи за отражением свечи.','Подойди прямо к краю, остановись и смотри на отражение.'],
     fork:['VII · Камертон','Смотри на жилу за левым плечом голема.','Вымани голема к жиле и отступи при замахе.'],
     crate:['II · Щепки','Пустой ящик больше не преграждает путь.','Разбей ящик и шагни вперёд.'],
     steel:['V · Двуручник','Сравни дугу клинка и возврат кисти.','Попробуй несколько ударов подряд.'],
@@ -30,9 +34,10 @@ const Studies=(()=>{
     take.hidden=!info[2];take.setAttribute('aria-pressed',String(trial));
     take.textContent=trial?'Показ':'Мой ход';
     hint.textContent=trial?info[2]+(isTouch?'':'   WASD · ЛКМ · взгляд с зажатой ЛКМ'):info[1];
+    if(isTouch&&key==='parry'&&trial)hint.textContent='Держи мага по центру. Нажми кнопку щита перед попаданием.';
     if(started)document.activeElement?.blur();
     drag=null;keys.clear();blockHeld=mouseHeld=false;
-    const r=lanternShow.begin(key,isTouch?'low':'medium',240);
+    const r=lanternShow.begin(key,isTouch?'low':'medium',240,trial);
     duration=r.duration;
     if(trial){
       S.P.hp=S.P.maxhp=999;
@@ -56,6 +61,22 @@ const Studies=(()=>{
         if(tilesDirty){syncTiles();tilesDirty=false}
         if(++frameNo%QUAL[qLevel].every===0)renderer.shadowMap.needsUpdate=true;
         syncWorld(dt);updateCamera(dt);stepGrade(dt);updateDust(dt);
+        const sceneKey=sel.value;
+        const show=text=>{if(hint.textContent!==text)hint.textContent=text};
+        if(sceneKey==='bell'){
+          const {ready,spent,hits}=bellStudy.check();
+          if(spent)show(hits===2?'Оба гоблина под обломками. Пройди вперёд.':hits?'Один попался. Второй ускользнул.':'Мимо. Ещё одна попытка по кнопке «Заново».');
+          else if(ready)show(isTouch?'Сейчас! Нажми «Обрушить».':'Сейчас! Нажми E.');
+          else show(scenes.bell[2]);
+        }
+        if(sceneKey==='moth'&&S.secret?.open)show('Проход открыт. За стеной виден сундук.');
+        if(sceneKey==='parry'&&parryStudy.check().ok)show('Выстрел вернулся в некроманта.');
+        if(sceneKey==='surface'&&surfaceStudy.check().ok)show('Вода успокоилась.');
+        if(isTouch){
+          const it=interactTarget(),use=$('tUse');
+          use.classList.toggle('on',!!it?.label);
+          if(it?.label&&use.textContent!==it.label)use.textContent=it.label;
+        }
         if(sel.value==='fork'&&tuning.spot()?.open)hint.textContent='Проход открыт. Пройди сквозь пролом.';
         if(sel.value==='crate'&&S.arch.wrack?.length)hint.textContent='Проход свободен. Пройдись по щепкам.';
         if(sel.value==='valve'&&S.road.sluice)hint.textContent='Вода перекрыта. Выбери «VI · Отлив».';
@@ -75,7 +96,10 @@ const Studies=(()=>{
     for(const [k,v] of Object.entries(scenes))sel.add(new Option(v[0],k));
     const key=location.hash.slice(1);
     if(Object.hasOwn(scenes,key))sel.value=key;
-    sel.onchange=()=>launch();
+    sel.onchange=()=>{
+      if(location.protocol!=='file:')history.replaceState(null,'','#'+sel.value);
+      launch();
+    };
     $('replay').onclick=()=>launch(trial);
     $('studyHide').onclick=()=>hide(true);mini.onclick=()=>hide(false);
     stop.onclick=()=>{if(t>=duration)launch();else {paused=!paused;label()}};

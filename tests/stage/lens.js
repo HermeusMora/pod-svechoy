@@ -1,17 +1,19 @@
 // Private demonstration build only. A cue sheet drives the live engine.
 const lanternShow=(()=>{
   let now=0,key='',anchor,once=0,tag,skip=false;
+  const acts={bell:bellStudy,parry:parryStudy,surface:surfaceStudy,moth:mothStudy};
   const shots={
     crate:[2,2.5,'novice'],shield:[2,2.5,'guard'],valve:[3,4.5,'novice'],ebb:[6,4,'novice'],
     shade:[2,4,'novice'],grasp:[3,4.5,'novice'],trail:[5,5,'guard'],
     niche:[5,3.5,'thief'],hub:[0,2.5,'novice'],fork:[7,6,'novice'],
     steel:[5,3,'novice'],wax:[5,3,'novice']
   };
+  for(const [k,q] of Object.entries(acts))shots[k]=[q.depth,q.duration,q.hero];
   const ease=(t,a,b)=>{t=clamp((t-a)/(b-a),0,1);return t*t*(3-2*t)};
   const place=(cam)=>{[S.P.x,S.P.z,S.P.yaw,S.P.pitch]=cam};
-  function begin(name,quality='medium',pixels=240){
+  function begin(name,quality='medium',pixels=240,live=false){
     key=name;now=0;once=0;skip=false;
-    const [depth,dur,hero]=shots[key],seed=key==='fork'?'kamerton':'svecha';
+    const [depth,dur,hero]=shots[key],seed=acts[key]?.seed??(key==='fork'?'kamerton':'svecha');
     setMode('play');frontEnd=false;time=4;bobPh=0;
     setPixel(pixels);if(qLevel!==quality)setQuality(quality);
     window.resetAuditRandom?.(245002);
@@ -31,8 +33,9 @@ const lanternShow=(()=>{
       const leave=nightLeave;nightLeave=()=>{};try{nextLevel()}finally{nightLeave=leave}
       setMode('play');frontEnd=false;
       // Final battle shot is live. Keep the environment studies free of patrols.
-      if(key!=='fork')monsters.splice(0,monsters.length);
+      if(key!=='fork'&&!acts[key])monsters.splice(0,monsters.length);
       S.time=4;
+      if(acts[key])anchor=acts[key].start(live);
       if(key==='valve')anchor=[39.57,11.50,-PI/2,.095];
       if(key==='ebb')anchor=[9.54,S.arch.tide.west+.5,-PI/2,-.197];
       if(key==='shade'||key==='grasp'){S.P.candle=(key==='shade'?.8:.62)*CANDLE_MAX;const point=memoryPoints().filter(o=>o.kind===key).find(o=>key==='shade'?o.at[0]===18.5&&o.at[1]===17:o.at[0]===31&&o.at[1]===11.5);
@@ -71,6 +74,7 @@ const lanternShow=(()=>{
   }
   function step(dt){
     const t=now+=dt,P=S.P,a=anchor;S.time+=dt;time+=dt;
+    if(acts[key])return acts[key].step(dt,t);
     P.atkCd=Math.max(0,P.atkCd-dt);
     switch(key){
       case 'crate':{
@@ -121,7 +125,7 @@ const lanternShow=(()=>{
     window.resetAuditRandom?.(49212+Math.round(now*30));
     syncWorld(dt);updateCamera(dt);stepGrade(dt);updateDust(dt);
     if(++frameNo%QUAL[qLevel].every===0)renderer.shadowMap.needsUpdate=true;
-    const check=key==='crate'?S.arch.wrack?.length:key==='niche'?S.memCarry?.hero:key==='valve'?S.road.sluice:key==='ebb'?vault?.ebb?.level:key==='fork'?!!tuning.spot()?.open:key==='trail'?S.road.up:key==='hub'?META.memLights?.length:null;
+    const check=acts[key]?acts[key].check():key==='crate'?S.arch.wrack?.length:key==='niche'?S.memCarry?.hero:key==='valve'?S.road.sluice:key==='ebb'?vault?.ebb?.level:key==='fork'?!!tuning.spot()?.open:key==='trail'?S.road.up:key==='hub'?META.memLights?.length:null;
     return {cam:[P.x,P.z,P.yaw,P.pitch],t:now,check,free:walkable(T(P.x),T(P.z))};
   }
   return {begin,frame,shots};

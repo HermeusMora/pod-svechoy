@@ -12,10 +12,10 @@ def sub(a,b):
  src=src.replace(a,b)
 sub('<main class="app">',(q/'panel.html').read_text(encoding='utf-8')+'\n<main class="app">')
 sub('  requestAnimationFrame(frame);\n  openTitle();','  Studies.start();')
-sub('/* ================= Boot ================= */','\n'.join((q/file).read_text(encoding='utf-8') for file in ('duel.js','traverse.js','lens.js','study.js'))+'\n/* ================= Boot ================= */')
+sub('/* ================= Boot ================= */','\n'.join((q/file).read_text(encoding='utf-8') for file in ('duel.js','traverse.js','bell.js','parry.js','moth.js','surface.js','lens.js','study.js'))+'\n/* ================= Boot ================= */')
 src,n=re.subn(r'^const store = .*$','const scratch=new Map(),store={get(k,d){return scratch.get(k)??d},set(k,v){scratch.set(k,v)},del(k){scratch.delete(k)}};',src,flags=re.M)
 assert n==1
 sub("function interactTarget(){", """function interactTarget(){
-  if(Studies.live())return memValveTarget()||memorial.target()||null;""")
+  if(Studies.live())return memValveTarget()||memorial.target()||windlass.target()||null;""")
 sub("let lockFailed=false", "let lockFailed=true")
 dst.write_text(src,encoding='utf-8',newline='\n')

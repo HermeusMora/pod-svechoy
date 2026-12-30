@@ -1,4 +1,4 @@
-// Pass the *trusted* index.html from experiment/vaults-and-bridges as argument.
+// Pass the *trusted* index.html from previous memory build as argument.
 // Simulate two builds sharing a single origin. No access to browser storage.
 const fs=require('node:fs'),vm=require('node:vm'),path=require('node:path'),assert=require('node:assert/strict');
 if(!process.argv[2])throw Error('node tests/imports.cjs /path/to/old/index.html');
@@ -12,7 +12,7 @@ const raw=fs.readFileSync(path.join(__dirname,'topology.cjs'),'utf8').replace(/^
     '    if(!continueRun())throw Error("Could not resume");',
     '    if(signature()!==o.sig||nightData(map)!==o.tiles)throw Error("Changed floor "+S.depth);',
     '    real.nightCheckpoint();',
-    '    if(!ram.get("memory01:"+RUN_KEY))throw Error("No copy");',
+    '    if(!ram.get("ash01:"+RUN_KEY))throw Error("No copy");',
     '    clearRun();saveMeta();',
     '    if(ram.get(key)!==o.data||ram.get(profile)!==o.meta||readRun())throw Error("Legacy write or resurrection");',
     '  }',
@@ -23,7 +23,7 @@ vm.compileFunction(raw,['require','__dirname','module','exports'])(require,__dir
 const {loadGame}=M.exports,old=loadGame(path.resolve(process.argv[2])),now=loadGame(process.env.GAME||path.join(__dirname,'../index.html'));
 const phases=[];
 const r=old.api.exercise({seed:'svecha',open:true,both:true,save:true,capture(phase,data){
- now.api.readOld(data,'vault01:'); phases.push(phase);
+ now.api.readOld(data,'memory01:'); phases.push(phase);
 }});
 assert.equal(r.wins,2,JSON.stringify(r.issues));assert.equal(phases.length,27);
 console.log('PASS',phases.length,'imports',old.sha256,now.sha256);

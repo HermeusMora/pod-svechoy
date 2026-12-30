@@ -15,6 +15,8 @@ body:not(.acting) #cv{pointer-events:none}
 #studyMini{left:auto;right:13px;transform:none;color:#f6cb84;opacity:.82}
 #studyMenu[hidden],#studyMini[hidden],#studyMenu [hidden]{display:none!important}
 @media(max-width:680px){#studyMenu{padding:5px;gap:4px}#studyMenu select{flex:1 1 170px}#studyMenu button,#studyMenu select{min-height:36px;font-size:15px;padding:4px 8px}#studyText{font-size:12px}#studyMenu #take{flex:1 1 auto}}
+#studyMenu button,#studyMenu select,#studyMini{touch-action:manipulation}
+@media (max-height:470px){#studyMenu{padding:4px;gap:4px;top:max(2px,env(safe-area-inset-top));width:min(90vw,760px)}#studyMenu button,#studyMenu select{font-size:15px;min-height:36px;padding:4px 8px}#studyText{font-size:13px}}
 </style>
 <nav id="studyMenu" aria-label="Репетиции">
 <select id="chapter" aria-label="Эпизод"></select>
