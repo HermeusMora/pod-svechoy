@@ -1,0 +1,29 @@
+<style>
+body{background:#0d0a09}
+.app{bottom:122px;display:grid;place-items:center}
+#stage{position:relative;inset:auto;width:min(100%,calc((100dvh - 122px) * 1.77778));height:auto;max-height:100%;aspect-ratio:16/9}
+#stage>:not(#cv){display:none!important}
+#booth{position:fixed;inset:auto 0 0;z-index:300;margin:auto;color:#f8eaca;background:#171312;border-top:1px solid #55422b;font:16px/1.2 system-ui,sans-serif;letter-spacing:0;padding:6px max(3%,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) max(3%,env(safe-area-inset-left))}
+#booth div{display:flex;align-items:center;gap:12px;width:min(880px,100%);margin:auto}
+#booth button,#booth select,#booth a{border:1px solid #684b34;background:#251d18;color:#f2d4a0;box-shadow:none;padding:0 12px;min-height:44px;font:inherit;border-radius:2px;letter-spacing:0}
+#booth button:focus-visible,#booth a:focus-visible,#booth select:focus-visible,#booth input:focus-visible{outline:2px solid #efbf7c}
+#booth select{min-width:0;flex:1}
+#booth a{display:flex;align-items:center;text-decoration:none}
+#booth input{min-width:0;flex:1;accent-color:#e6b16e;min-height:44px;touch-action:pan-y;cursor:pointer}
+#booth #projector{min-width:103px;text-align:center;background:#e4b574;color:#1b1411;border:0}
+#booth #tc{font-variant-numeric:tabular-nums;color:#d4be9e;font-size:14px}
+#booth #again{padding:0 6px;min-width:44px;font-size:23px}
+#booth #state{position:fixed;inset:30% auto auto 50%;transform:translateX(-50%);padding:10px 20px;max-width:90vw;background:#150f0bec;text-align:center;color:#e3ba80}
+#booth #state:empty{display:none}
+@media (max-aspect-ratio:1/1){.app{bottom:calc(138px + env(safe-area-inset-bottom))}#stage{width:100%;height:auto;aspect-ratio:4/5}#booth{padding-top:12px}#booth div{gap:6px}#booth #projector{min-width:94px}}
+@media (max-height:520px) and (orientation:landscape){
+ .app{bottom:calc(68px + env(safe-area-inset-bottom))}#stage{width:min(100%,calc((100dvh - 68px - env(safe-area-inset-bottom)) * 1.77778))}
+ #booth{display:flex;gap:12px;padding-top:5px;padding-bottom:max(5px,env(safe-area-inset-bottom))}
+ #booth div{width:50%;gap:5px}#booth{font-size:14px}#booth #projector{min-width:82px;padding:0 5px}
+}
+</style>
+<aside id="booth" aria-label="Просмотр кат-сцен">
+  <div><a href="premiere.html">К роликам</a><select id="scenePick" aria-label="Выбрать сцену"></select></div>
+  <div><button id="projector" type="button">Пауза</button><button type="button" id="again" aria-label="Сначала">↺</button><input id="seekShot" aria-label="Момент сцены" type="range" min="0" max="1" step="0.001" value="0"><output id="tc">0,0 / 0,0</output></div>
+  <div id="state" role="status">Загружаем Приют…</div>
+</aside>

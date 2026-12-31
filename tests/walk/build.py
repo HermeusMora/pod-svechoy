@@ -9,6 +9,7 @@ def sub(a,b):
  global src
  assert src.count(a)==1,(a,src.count(a))
  src=src.replace(a,b)
+sub('  cinema.mount();','')
 sub('<main class="app">',(q/'walk.html').read_text(encoding='utf-8')+'\n<main class="app">')
 sub("if(mode==='play' && !S.over) update(dt);","if(mode==='play' && !S.over) Walk.step(dt);")
 sub('  requestAnimationFrame(frame);\n  openTitle();','  Walk.start();')

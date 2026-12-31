@@ -10,6 +10,7 @@ def sub(a,b):
  global src
  assert src.count(a)==1,(a,src.count(a))
  src=src.replace(a,b)
+sub('  cinema.mount();','')
 sub('<main class="app">',(q/'panel.html').read_text(encoding='utf-8')+'\n<main class="app">')
 sub('  requestAnimationFrame(frame);\n  openTitle();','  Studies.start();')
 sub('/* ================= Boot ================= */','\n'.join((q/file).read_text(encoding='utf-8') for file in ('duel.js','traverse.js','bell.js','parry.js','moth.js','surface.js','lens.js','study.js'))+'\n/* ================= Boot ================= */')
